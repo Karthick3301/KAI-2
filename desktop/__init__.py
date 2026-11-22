@@ -20,6 +20,15 @@ from desktop.registry import (
 )
 from desktop.safety import check_safety, default_confirm_handler
 from desktop.tools import open_app, open_url
+from desktop.file_tools import (
+    create_file,
+    delete_file,
+    get_allowed_folder,
+    list_folder,
+    move_file,
+    resolve_safe_path,
+    set_allowed_folder,
+)
 
 
 def execute_desktop_tool(
@@ -113,5 +122,12 @@ __all__ = [
     "execute_desktop_tool",
     "open_url",
     "open_app",
+    "create_file",
+    "move_file",
+    "list_folder",
+    "delete_file",
+    "resolve_safe_path",
+    "set_allowed_folder",
+    "get_allowed_folder",
     "default_registry",
 ]

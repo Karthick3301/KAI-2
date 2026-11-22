@@ -8,3 +8,4 @@ persona.json
 chats/
 workspace/*
 !workspace/.gitkeep
+desktop_actions.log
