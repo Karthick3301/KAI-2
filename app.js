@@ -583,6 +583,10 @@ async function stream(path, body) {
         if (!line.startsWith("data: ")) continue;
         const ev = JSON.parse(line.slice(6));
         if (ev.type === "token") {
+          if (!bubble) {
+            bubble = addAssistant("", clock());
+            bubble.classList.add("typing");
+          }
           if (firstToken) {
             firstToken = false;
             bubble.textContent = "";
