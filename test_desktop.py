@@ -242,13 +242,21 @@ class OpenAppTests(unittest.TestCase):
             ("calculator", "calc.exe"),
             ("notepad", "notepad.exe"),
             ("paint", "mspaint.exe"),
-            ("cmd", "cmd.exe"),
             ("explorer", "explorer.exe"),
         ]
         for name, expected_exe in test_cases:
             result = open_app(name)
             self.assertEqual(result, f"Opened {name}")
             mock_popen.assert_called_with([expected_exe], shell=False)
+
+    @mock.patch("subprocess.Popen")
+    def test_reject_terminal_applications(self, mock_popen: mock.MagicMock) -> None:
+        terminal_apps = ["cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "command prompt", "bash", "wsl", "wt"]
+        for term_app in terminal_apps:
+            result = open_app(term_app)
+            self.assertTrue(result.startswith("Error:"), (term_app, result))
+            self.assertIn("Terminal applications", result)
+            mock_popen.assert_not_called()
 
     @mock.patch("subprocess.Popen")
     def test_open_custom_app_executable(self, mock_popen: mock.MagicMock) -> None:

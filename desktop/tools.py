@@ -18,13 +18,26 @@ WINDOWS_APP_ALIASES: Dict[str, str] = {
     "mspaint": "mspaint.exe",
     "explorer": "explorer.exe",
     "file explorer": "explorer.exe",
-    "cmd": "cmd.exe",
-    "command prompt": "cmd.exe",
-    "powershell": "powershell.exe",
     "chrome": "chrome.exe",
     "google chrome": "chrome.exe",
     "edge": "msedge.exe",
     "microsoft edge": "msedge.exe",
+}
+
+_PROHIBITED_TERMINAL_APPS = {
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "powershell.exe",
+    "pwsh",
+    "pwsh.exe",
+    "bash",
+    "bash.exe",
+    "wsl",
+    "wsl.exe",
+    "wt",
+    "wt.exe",
+    "command prompt",
 }
 
 _FORBIDDEN_APP_CHARS_PATTERN = re.compile(r"[\&\|\;\>\<\\\^\n\r\x00\%]")
@@ -66,7 +79,13 @@ def open_app(app_name: str) -> str:
         return f"Error: Prohibited characters detected in application name '{cleaned}'."
 
     normalized_key = cleaned.lower()
+
+    if normalized_key in _PROHIBITED_TERMINAL_APPS:
+        return f"Error: Terminal applications ('{cleaned}') cannot be launched via open_app."
+
     target_executable = WINDOWS_APP_ALIASES.get(normalized_key, cleaned)
+    if target_executable.lower() in _PROHIBITED_TERMINAL_APPS:
+        return f"Error: Terminal applications ('{cleaned}') cannot be launched via open_app."
 
     try:
         # Launch without shell=True to avoid cmd.exe command injection vulnerabilities

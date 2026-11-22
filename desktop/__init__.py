@@ -1,11 +1,13 @@
 """
 Desktop control package for KAI.
 Stage 1: Tool registry, safety checks, audit logger, and safe tools (open_url, open_app).
+Stage 2: File tools (create_file, move_file, list_folder, delete_file).
+Stage 3: System tools (take_screenshot, run_command, get_clipboard, set_clipboard).
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 from desktop.logger import DesktopLogEntry, DesktopLogger, logger as default_logger
 from desktop.registry import (
@@ -18,7 +20,10 @@ from desktop.registry import (
     registry as default_registry,
     set_risk_level,
 )
-from desktop.safety import check_safety, default_confirm_handler
+from desktop.safety import (
+    check_safety as _raw_check_safety,
+    default_confirm_handler,
+)
 from desktop.tools import open_app, open_url
 from desktop.file_tools import (
     create_file,
@@ -29,6 +34,43 @@ from desktop.file_tools import (
     resolve_safe_path,
     set_allowed_folder,
 )
+from desktop.system_tools import (
+    COMMAND_ALLOWLIST,
+    get_clipboard,
+    register_system_tools,
+    run_command,
+    set_clipboard,
+    take_screenshot,
+)
+
+
+def check_safety(
+    tool: Union[DesktopTool, str],
+    arguments: Optional[Dict[str, Any]] = None,
+    confirm_handler: Optional[Callable[[str], bool]] = None,
+    registry: Optional[DesktopRegistry] = None,
+) -> Tuple[bool, str]:
+    """
+    Evaluate safety policy for a tool execution.
+    Runs pre-validation hooks before user confirmation so invalid actions are refused immediately.
+    """
+    target_registry = registry or default_registry
+    tool_obj: Optional[DesktopTool] = (
+        target_registry.get(tool) if isinstance(tool, str) else tool if isinstance(tool, DesktopTool) else None
+    )
+
+    args = arguments or {}
+    if tool_obj and callable(getattr(tool_obj.func, "validate", None)):
+        is_valid, validation_error = tool_obj.func.validate(args)
+        if not is_valid:
+            return False, validation_error
+
+    return _raw_check_safety(
+        tool=tool,
+        arguments=arguments,
+        confirm_handler=confirm_handler,
+        registry=registry,
+    )
 
 
 def execute_desktop_tool(
@@ -39,7 +81,7 @@ def execute_desktop_tool(
     logger: Optional[DesktopLogger] = None,
 ) -> str:
     """
-    Execute a desktop tool with safety checks and logging.
+    Execute a desktop tool with pre-validation, safety checks, and logging.
 
     Args:
         name: The name of the registered desktop tool.
@@ -60,6 +102,19 @@ def execute_desktop_tool(
         err = f"Error: Tool '{name}' not found in desktop registry."
         active_logger.log(name, args, "unknown", "ERROR", err)
         return err
+
+    # Pre-validation check before asking user confirmation
+    validate_fn = getattr(tool.func, "validate", None)
+    if callable(validate_fn):
+        try:
+            is_valid, validation_error = validate_fn(args)
+            if not is_valid:
+                active_logger.log(tool.name, args, tool.risk_level.value, "ERROR", validation_error)
+                return validation_error
+        except Exception as exc:
+            err_msg = f"Error: Validation failed: {exc}"
+            active_logger.log(tool.name, args, tool.risk_level.value, "ERROR", err_msg)
+            return err_msg
 
     allowed, reason = check_safety(
         tool=tool,
@@ -106,6 +161,9 @@ register_tool(
     },
 )
 
+# Auto-register system tools
+register_system_tools(default_registry)
+
 __all__ = [
     "RiskLevel",
     "DesktopTool",
@@ -129,5 +187,11 @@ __all__ = [
     "resolve_safe_path",
     "set_allowed_folder",
     "get_allowed_folder",
+    "take_screenshot",
+    "run_command",
+    "get_clipboard",
+    "set_clipboard",
+    "COMMAND_ALLOWLIST",
+    "register_system_tools",
     "default_registry",
 ]
