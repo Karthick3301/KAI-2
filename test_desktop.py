@@ -259,10 +259,11 @@ class OpenAppTests(unittest.TestCase):
             mock_popen.assert_not_called()
 
     @mock.patch("subprocess.Popen")
-    def test_open_custom_app_executable(self, mock_popen: mock.MagicMock) -> None:
+    def test_open_custom_app_rejected_when_not_in_alias_list(self, mock_popen: mock.MagicMock) -> None:
         result = open_app("code.exe")
-        self.assertEqual(result, "Opened code.exe")
-        mock_popen.assert_called_with(["code.exe"], shell=False)
+        self.assertTrue(result.startswith("Error:"))
+        self.assertIn("not in the allowed list", result)
+        mock_popen.assert_not_called()
 
     @mock.patch("subprocess.Popen")
     def test_reject_shell_injection_characters(self, mock_popen: mock.MagicMock) -> None:
@@ -279,13 +280,28 @@ class OpenAppTests(unittest.TestCase):
         for bad_app in malicious_inputs:
             result = open_app(bad_app)
             self.assertTrue(result.startswith("Error:"), (bad_app, result))
-            self.assertIn("Prohibited characters", result)
             mock_popen.assert_not_called()
 
-    @mock.patch("subprocess.Popen", side_effect=FileNotFoundError)
-    def test_missing_app_returns_error(self, mock_popen: mock.MagicMock) -> None:
+    @mock.patch("subprocess.Popen")
+    def test_missing_app_rejected_as_not_in_allowed_list(self, mock_popen: mock.MagicMock) -> None:
         result = open_app("missing_app_xyz")
-        self.assertIn("Error: Application 'missing_app_xyz' not found.", result)
+        self.assertTrue(result.startswith("Error:"))
+        self.assertIn("not in the allowed list", result)
+        mock_popen.assert_not_called()
+
+    def test_open_app_validate_hook(self) -> None:
+        self.assertTrue(hasattr(open_app, "validate"))
+        valid, err = open_app.validate({"app_name": "notepad"})
+        self.assertTrue(valid)
+        self.assertEqual(err, "")
+
+        valid, err = open_app.validate({"app_name": "unknown_app"})
+        self.assertFalse(valid)
+        self.assertIn("not in the allowed list", err)
+
+        valid, err = open_app.validate({"app_name": "cmd"})
+        self.assertFalse(valid)
+        self.assertIn("Terminal applications", err)
 
     def test_empty_app_name_returns_error(self) -> None:
         result = open_app("")

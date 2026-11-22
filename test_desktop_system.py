@@ -262,10 +262,24 @@ class RunCommandTests(BaseSystemToolTestCase):
         (self.workspace_path / "docs").mkdir()
 
         result = run_command("dir")
-        # Must execute natively without subprocess
+        # Must execute natively without subprocess (never cmd.exe or shell=True)
         self.mock_run_proc.assert_not_called()
         self.assertIn("[FILE] hello.txt", result)
         self.assertIn("[DIR]  docs", result)
+
+    def test_run_command_never_uses_shell_true(self) -> None:
+        for cmd_name, argv in COMMAND_ALLOWLIST.items():
+            if argv is None:
+                continue  # dir handled in Python
+            self.mock_run_proc.reset_mock()
+            self.mock_run_proc.return_value = subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout="ok", stderr=""
+            )
+            res = run_command(cmd_name)
+            self.assertEqual(res, "ok")
+            self.mock_run_proc.assert_called_once()
+            _, kwargs = self.mock_run_proc.call_args
+            self.assertFalse(kwargs.get("shell", False))
 
     def test_run_command_disallowed_prefix_or_arguments(self) -> None:
         forbidden = [

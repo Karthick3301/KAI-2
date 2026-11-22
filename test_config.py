@@ -36,6 +36,17 @@ class ConfigTests(unittest.TestCase):
         custom = {"capabilities": ["do my own thing"]}
         self.assertEqual(C.Persona.from_dict(custom).capabilities, ["do my own thing"])
 
+    def test_desktop_control_setting(self):
+        # Off by default
+        self.assertFalse(make().app_config.desktop_control)
+        self.assertFalse(make(DESKTOP_CONTROL="off").app_config.desktop_control)
+        self.assertFalse(make(DESKTOP_CONTROL="false").app_config.desktop_control)
+        # Enabled by on/true/yes/1
+        self.assertTrue(make(DESKTOP_CONTROL="on").app_config.desktop_control)
+        self.assertTrue(make(DESKTOP_CONTROL="true").app_config.desktop_control)
+        self.assertTrue(make(DESKTOP_CONTROL="yes").app_config.desktop_control)
+        self.assertTrue(make(DESKTOP_CONTROL="1").app_config.desktop_control)
+
 
 if __name__ == "__main__":
     unittest.main()

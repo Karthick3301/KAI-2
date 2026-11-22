@@ -580,6 +580,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(assistant: Any, host: str = "127.0.0.1", port: int = 8000, store: Any = None,
                 old_history_file: Optional[str] = None) -> ThreadingHTTPServer:
+    # Desktop confirm-risk tools are denied by default in the web UI until a web confirmation UI is built
+    assistant.desktop_confirm = None
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     server.state = KaiState(assistant, store)  # type: ignore[attr-defined]

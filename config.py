@@ -152,6 +152,7 @@ class AppConfig:
     max_tool_result_chars: int = 4000
     max_tool_iterations: int = 8
     plain_text: bool = True
+    desktop_control: bool = False
 
 
 class Config:
@@ -199,6 +200,7 @@ class Config:
             max_tool_result_chars=env_int("MAX_TOOL_RESULT_CHARS", 4000),
             max_tool_iterations=env_int("MAX_TOOL_ITERATIONS", 8),
             plain_text=env_bool("PLAIN_TEXT", True),
+            desktop_control=env_bool("DESKTOP_CONTROL", False),
         )
         if self.app_config.voice_stt_mode not in ("auto", "offline", "google"):
             self.app_config.voice_stt_mode = "auto"

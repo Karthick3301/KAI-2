@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 import subprocess
 import webbrowser
-from typing import Dict
+from typing import Any, Dict, Tuple
 from urllib.parse import urlsplit
 
 WINDOWS_APP_ALIASES: Dict[str, str] = {
@@ -68,24 +68,40 @@ def open_url(url: str) -> str:
         return f"Error: Failed to open URL '{cleaned}': {exc}"
 
 
-def open_app(app_name: str) -> str:
-    """Launch a Windows application by name or common alias."""
-    cleaned = (app_name or "").strip()
-    if not cleaned:
-        return "Error: Application name is required."
+def validate_open_app_args(args: Dict[str, Any]) -> Tuple[bool, str]:
+    """Validate open_app arguments before execution."""
+    app_name = args.get("app_name")
+    if not app_name or not isinstance(app_name, str) or not app_name.strip():
+        return False, "Error: Application name is required."
 
-    # Prevent shell injection metacharacters
+    cleaned = app_name.strip()
     if _FORBIDDEN_APP_CHARS_PATTERN.search(cleaned):
-        return f"Error: Prohibited characters detected in application name '{cleaned}'."
+        return False, f"Error: Prohibited characters detected in application name '{cleaned}'."
 
     normalized_key = cleaned.lower()
-
     if normalized_key in _PROHIBITED_TERMINAL_APPS:
-        return f"Error: Terminal applications ('{cleaned}') cannot be launched via open_app."
+        return False, f"Error: Terminal applications ('{cleaned}') cannot be launched via open_app."
 
-    target_executable = WINDOWS_APP_ALIASES.get(normalized_key, cleaned)
-    if target_executable.lower() in _PROHIBITED_TERMINAL_APPS:
-        return f"Error: Terminal applications ('{cleaned}') cannot be launched via open_app."
+    if normalized_key not in WINDOWS_APP_ALIASES:
+        allowed = ", ".join(f"'{k}'" for k in sorted(WINDOWS_APP_ALIASES.keys()))
+        return (
+            False,
+            f"Error: Application '{cleaned}' is not in the allowed list. "
+            f"Allowed applications are: {allowed}",
+        )
+
+    return True, ""
+
+
+def open_app(app_name: str) -> str:
+    """Launch a Windows application by name or common alias."""
+    valid, err = validate_open_app_args({"app_name": app_name})
+    if not valid:
+        return err
+
+    cleaned = (app_name or "").strip()
+    normalized_key = cleaned.lower()
+    target_executable = WINDOWS_APP_ALIASES[normalized_key]
 
     try:
         # Launch without shell=True to avoid cmd.exe command injection vulnerabilities
@@ -95,3 +111,6 @@ def open_app(app_name: str) -> str:
         return f"Error: Application '{cleaned}' not found."
     except Exception as exc:
         return f"Error: Failed to open '{cleaned}': {exc}"
+
+
+open_app.validate = validate_open_app_args

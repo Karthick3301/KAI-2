@@ -83,6 +83,16 @@ def confirm_action(message: str) -> bool:
     return answer in ("y", "yes")
 
 
+def confirm_desktop_action(message: str) -> bool:
+    """Confirmation handler for desktop control tools.
+
+    Fails closed in voice mode. In interactive CLI, prompts the user.
+    """
+    if VOICE_MODE:
+        return False
+    return confirm_action(message)
+
+
 def stream_response(assistant: Assistant, user_message: str) -> None:
     pieces: list[str] = []
     prefix_open = False
@@ -322,6 +332,7 @@ def main() -> None:
 
         assistant = Assistant(config)
         assistant.confirm = confirm_action
+        assistant.desktop_confirm = confirm_desktop_action
         if args.clear:
             assistant.clear_history()
 

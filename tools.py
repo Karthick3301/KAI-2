@@ -93,12 +93,20 @@ def configure_tools(
     workspace_dir: str,
     web_fetch_max_chars: int = 8000,
     memory: Optional[LongTermMemory] = None,
+    desktop_control: bool = False,
 ) -> None:
     global WORKSPACE_ROOT, WEB_FETCH_MAX_CHARS, MEMORY
     WORKSPACE_ROOT = Path(workspace_dir).resolve()
     WORKSPACE_ROOT.mkdir(parents=True, exist_ok=True)
     WEB_FETCH_MAX_CHARS = web_fetch_max_chars
     MEMORY = memory
+    register_desktop_tools(desktop_control)
+    if desktop_control:
+        try:
+            from desktop.file_tools import set_allowed_folder
+            set_allowed_folder(WORKSPACE_ROOT)
+        except ImportError:
+            pass
 
 
 def resolve_workspace_path(file_path: str) -> Path:
@@ -513,10 +521,186 @@ def get_openai_tools() -> List[Dict[str, Any]]:
     return [tool.to_openai_tool() for tool in get_available_tools()]
 
 
-def execute_tool(tool_name: str, arguments: Dict[str, Any]) -> str:
+DESKTOP_TOOL_NAMES = {
+    "open_url",
+    "open_app",
+    "create_file",
+    "move_file",
+    "list_folder",
+    "delete_file",
+    "take_screenshot",
+    "run_command",
+    "get_clipboard",
+    "set_clipboard",
+}
+
+
+def _desktop_tool_schemas() -> Dict[str, ToolSchema]:
+    return {
+        "open_url": ToolSchema(
+            name="open_url",
+            description="Open a web URL in the default browser (http and https only).",
+            parameters={
+                "url": ToolParameter(
+                    name="url",
+                    type="string",
+                    description="The URL to open",
+                    required=True,
+                )
+            },
+            required=["url"],
+        ),
+        "open_app": ToolSchema(
+            name="open_app",
+            description="Open a Windows desktop application by name or common alias (notepad, calc, paint, explorer, chrome, edge).",
+            parameters={
+                "app_name": ToolParameter(
+                    name="app_name",
+                    type="string",
+                    description="Name or alias of the application to open",
+                    required=True,
+                )
+            },
+            required=["app_name"],
+        ),
+        "create_file": ToolSchema(
+            name="create_file",
+            description="Create or overwrite a file in the allowed workspace folder.",
+            parameters={
+                "file_path": ToolParameter(
+                    name="file_path",
+                    type="string",
+                    description="Path relative to the allowed workspace",
+                    required=True,
+                ),
+                "content": ToolParameter(
+                    name="content",
+                    type="string",
+                    description="Text content to write to the file",
+                    default="",
+                ),
+            },
+            required=["file_path"],
+        ),
+        "move_file": ToolSchema(
+            name="move_file",
+            description="Move or rename a file within the allowed workspace.",
+            parameters={
+                "source_path": ToolParameter(
+                    name="source_path",
+                    type="string",
+                    description="Path to the existing file to move",
+                    required=True,
+                ),
+                "destination_path": ToolParameter(
+                    name="destination_path",
+                    type="string",
+                    description="Destination path or directory",
+                    required=True,
+                ),
+                "overwrite": ToolParameter(
+                    name="overwrite",
+                    type="boolean",
+                    description="Whether to overwrite destination if it exists",
+                    default=False,
+                ),
+            },
+            required=["source_path", "destination_path"],
+        ),
+        "list_folder": ToolSchema(
+            name="list_folder",
+            description="List contents of a directory in the allowed workspace.",
+            parameters={
+                "folder_path": ToolParameter(
+                    name="folder_path",
+                    type="string",
+                    description="Directory path to list (defaults to '.')",
+                    default=".",
+                )
+            },
+        ),
+        "delete_file": ToolSchema(
+            name="delete_file",
+            description="Move a file to the Windows Recycle Bin. Refuses directories.",
+            parameters={
+                "file_path": ToolParameter(
+                    name="file_path",
+                    type="string",
+                    description="Path of the file to move to Recycle Bin",
+                    required=True,
+                )
+            },
+            required=["file_path"],
+        ),
+        "take_screenshot": ToolSchema(
+            name="take_screenshot",
+            description="Capture a screenshot and save it inside the allowed workspace as a PNG.",
+            parameters={
+                "file_path": ToolParameter(
+                    name="file_path",
+                    type="string",
+                    description="Relative filename/path ending in .png to save the screenshot",
+                )
+            },
+        ),
+        "run_command": ToolSchema(
+            name="run_command",
+            description="Execute a harmless allowlisted command (ipconfig, python --version, dir) with a 10s timeout.",
+            parameters={
+                "command": ToolParameter(
+                    name="command",
+                    type="string",
+                    description="The exact allowlisted command string to execute",
+                    required=True,
+                )
+            },
+            required=["command"],
+        ),
+        "get_clipboard": ToolSchema(
+            name="get_clipboard",
+            description="Read the current text content from the system clipboard.",
+            parameters={},
+        ),
+        "set_clipboard": ToolSchema(
+            name="set_clipboard",
+            description="Set the text content of the system clipboard.",
+            parameters={
+                "text": ToolParameter(
+                    name="text",
+                    type="string",
+                    description="The text to copy into the clipboard",
+                    required=True,
+                )
+            },
+            required=["text"],
+        ),
+    }
+
+
+def register_desktop_tools(enabled: bool = True) -> None:
+    """Register or unregister desktop control tools in KAI's tool registry."""
+    if enabled:
+        schemas = _desktop_tool_schemas()
+        for name, schema in schemas.items():
+            register_tool(schema)
+    else:
+        for name in DESKTOP_TOOL_NAMES:
+            TOOLS_REGISTRY.pop(name, None)
+
+
+def execute_tool(
+    tool_name: str,
+    arguments: Dict[str, Any],
+    confirm_handler: Optional[Callable[[str], bool]] = None,
+) -> str:
     tool = get_tool(tool_name)
     if not tool:
         return f"Tool '{tool_name}' not found"
+
+    if tool_name in DESKTOP_TOOL_NAMES:
+        from desktop import execute_desktop_tool
+        return execute_desktop_tool(tool_name, arguments, confirm_handler=confirm_handler)
+
     if not tool.func:
         return f"Tool {tool_name} has no function"
     try:
