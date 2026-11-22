@@ -95,8 +95,8 @@ class DesktopControlLoopTests(unittest.TestCase):
         self.orig_web_search = tools.TOOLS_REGISTRY["web_search"].func
         self.addCleanup(self._restore_registry_funcs)
 
-        # Mock Popen in desktop.tools so no real processes spawn
-        self.mock_popen = mock.patch.object(dt_tools.subprocess, "Popen").start()
+        # Mock startfile in desktop.tools so no real processes spawn
+        self.mock_startfile = mock.patch.object(dt_tools.os, "startfile", create=True).start()
         self.addCleanup(mock.patch.stopall)
         self.addCleanup(lambda: shutil.rmtree(self.tmp_dir, ignore_errors=True))
         self.addCleanup(lambda: tools.register_desktop_tools(False))
@@ -193,7 +193,7 @@ class DesktopControlLoopTests(unittest.TestCase):
             reply = bot.chat("Please open calculator", on_token=lambda t: None)
 
         self.assertEqual(reply, "I have opened the calculator for you.")
-        self.mock_popen.assert_called_once_with(["calc.exe"], shell=False)
+        self.mock_startfile.assert_called_once_with("calc.exe")
 
         # Check tool message in history
         tool_msgs = [m for m in bot.chat_history.messages if m.role == "tool"]
@@ -243,7 +243,7 @@ class DesktopControlLoopTests(unittest.TestCase):
             reply = bot.chat("Open notepad", on_token=lambda t: None)
 
         self.assertEqual(reply, "Notepad is now open.")
-        self.mock_popen.assert_called_once_with(["notepad.exe"], shell=False)
+        self.mock_startfile.assert_called_once_with("notepad.exe")
 
         # Verify Gemini request payload included functionDeclarations for desktop tools
         first_payload = captured_requests[0]["json"]
@@ -298,7 +298,7 @@ class DesktopControlLoopTests(unittest.TestCase):
             reply = bot.chat("Open paint", on_token=lambda t: None)
 
         self.assertEqual(reply, "Paint is opened.")
-        self.mock_popen.assert_called_once_with(["mspaint.exe"], shell=False)
+        self.mock_startfile.assert_called_once_with("mspaint.exe")
 
         # Verify tools were sent in Ollama request
         first_payload = captured_requests[0]["json"]
@@ -481,7 +481,7 @@ class DesktopControlLoopTests(unittest.TestCase):
                 reply = bot.chat("Open calculator", on_token=lambda t: None)
 
             self.assertEqual(reply, "Calculator opened.")
-            self.mock_popen.assert_called_once_with(["calc.exe"], shell=False)
+            self.mock_startfile.assert_called_once_with("calc.exe")
 
     def test_web_ui_fails_closed_for_confirm_risk_tools(self) -> None:
         """In web UI, desktop confirm-risk tools must fail closed without hanging or calling ask_user."""
@@ -585,7 +585,7 @@ class DesktopControlLoopTests(unittest.TestCase):
         self.assertEqual(len(asked), 1)
         self.assertIn("open_app", asked[0])
         self.assertIn("untrusted content", asked[0])
-        self.mock_popen.assert_called_once_with(["calc.exe"], shell=False)
+        self.mock_startfile.assert_called_once_with("calc.exe")
 
     def test_open_app_after_web_content_denied_in_web_ui(self) -> None:
         """After reading web content, open_app is denied in Web UI (fail closed)."""
@@ -631,7 +631,7 @@ class DesktopControlLoopTests(unittest.TestCase):
              mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
             reply = bot.chat("Read example.com and open calculator", on_token=lambda t: None)
 
-        self.mock_popen.assert_not_called()
+        self.mock_startfile.assert_not_called()
         tool_msgs = [m for m in bot.chat_history.messages if m.role == "tool"]
         self.assertEqual(len(tool_msgs), 2)
         self.assertIn("Blocked: the user did not approve 'open_app'", tool_msgs[1].content)

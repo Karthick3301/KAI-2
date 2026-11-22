@@ -104,6 +104,41 @@ In the terminal, type `/help` for commands such as `/clear`, `/memory list`, `/p
 
 The terminal keeps its chat in `chat_history.jsonl`. The website keeps its chats in a `chats/` folder. The first time you open the website, your old terminal history is copied in as a chat.
 
+## Desktop control
+
+Desktop control allows KAI to interact with your Windows environment (open apps, open URLs, manage workspace files, take screenshots, run allowlisted commands, and access the clipboard).
+
+It is **off by default** and must be explicitly enabled by setting `DESKTOP_CONTROL=on` in `.env`. When disabled, desktop tools are omitted from the model's schema and system prompt, and KAI is instructed never to claim desktop abilities.
+
+### Risk levels
+Every desktop tool is registered with an explicit risk level:
+- **`safe`** (`open_url`, `open_app`, `list_folder`): Execute directly without a confirmation prompt.
+- **`confirm`** (`create_file`, `move_file`, `delete_file`, `take_screenshot`, `run_command`, `get_clipboard`, `set_clipboard`): Require explicit user approval before execution.
+- **`blocked`**: Prohibited tools or actions that are refused immediately by security policy.
+
+### Confirmation flow
+- **Terminal (CLI)**: When KAI calls a `confirm`-level tool, execution pauses and prompts `Allow? (y/n): `. The tool runs only if you explicitly type `y` or `yes`.
+- **Web UI & Voice mode**: `confirm`-level tools fail closed and are automatically denied by default until a dedicated confirmation interface is implemented.
+- **Pre-validation hooks**: Argument validation (such as unknown application names or commands outside the allowlist) runs *before* prompting the user, so invalid requests are rejected immediately without unnecessary prompts.
+
+### Workspace-only file rule
+- File tools (`create_file`, `move_file`, `list_folder`, `delete_file`) and screenshots (`take_screenshot`) can only touch files inside the `workspace/` folder.
+- Relative paths attempting directory traversal (`..`) or absolute paths outside `workspace/` are strictly blocked.
+- `delete_file` sends files to the Windows Recycle Bin (using the Windows Shell API) rather than permanently deleting them, and refuses to delete directories.
+
+### Exact-match command allowlist
+- `run_command` only executes commands that match an exact allowlist: `ipconfig`, `ipconfig /all`, `python --version`, `python -V`, `dir`, `whoami`, `hostname`.
+- Any prefixes, chained commands (`&&`, `;`), or additional parameters (such as `dir /s` or `python script.py`) are strictly rejected.
+- All external commands run with `shell=False` and a 10-second timeout; outputs exceeding 2,000 characters are truncated.
+- The `dir` command is executed natively in Python by listing the allowed workspace folder, never invoking `cmd.exe`.
+
+### Audit log
+All desktop actions—whether safe, confirmed, denied by user, blocked by policy, or failed—are recorded in `desktop_actions.log` with UTC timestamps, tool names, arguments, decisions, and output.
+
+### Known limitations and privacy
+- **Prompt injection**: Desktop tools can be triggered by content the model reads from the web (prompt injection), and confirm-risk tools protect against the dangerous cases.
+- **Provider privacy**: Results from `get_clipboard`, `run_command` and `list_folder` are sent to the configured AI provider, so don't enable them with sensitive clipboard contents.
+
 ## Files
 
 How the pieces fit together is explained in [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -123,14 +158,15 @@ How the pieces fit together is explained in [ARCHITECTURE.md](ARCHITECTURE.md).
 | `memory.py` | Long-term memory (supports adding, editing, removing, and deduplication) |
 | `config.py` | Settings from `.env` |
 | `voice.py` | Optional speech input and output |
+| `desktop/` | Desktop control package: tool registry, safety checks, audit logger, file, app, and system tools |
 | `test_*.py` | Automated tests |
 
-Created while running: `chat_history.jsonl`, `chats/` (with `.jsonl`, `.meta.json`, and `.docs.json`), `memory.json`, `persona.json`, `workspace/`.
+Created while running: `chat_history.jsonl`, `chats/` (with `.jsonl`, `.meta.json`, and `.docs.json`), `memory.json`, `persona.json`, `workspace/`, `desktop_actions.log`.
 
 ## Run the tests
 
 ```powershell
-python -m unittest test_config test_documents test_web_server test_links test_web_search test_memory test_ollama test_security test_web_fetch test_prompt test_tools test_errors test_history
+python -m unittest test_config test_documents test_web_server test_links test_web_search test_memory test_ollama test_security test_web_fetch test_prompt test_tools test_errors test_history test_desktop test_desktop_files test_desktop_system test_desktop_loop
 ```
 
 ## Known limits

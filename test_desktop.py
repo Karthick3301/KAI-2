@@ -235,38 +235,46 @@ class OpenUrlTests(unittest.TestCase):
 
 
 class OpenAppTests(unittest.TestCase):
-    @mock.patch("subprocess.Popen")
-    def test_open_common_app_aliases(self, mock_popen: mock.MagicMock) -> None:
+    @mock.patch("os.startfile", create=True)
+    def test_open_common_app_aliases(self, mock_startfile: mock.MagicMock) -> None:
         test_cases = [
             ("calc", "calc.exe"),
             ("calculator", "calc.exe"),
             ("notepad", "notepad.exe"),
             ("paint", "mspaint.exe"),
             ("explorer", "explorer.exe"),
+            ("chrome", "chrome.exe"),
+            ("google chrome", "chrome.exe"),
+            ("edge", "msedge.exe"),
+            ("microsoft edge", "msedge.exe"),
+            ("brave", "brave.exe"),
+            ("brave browser", "brave.exe"),
+            ("firefox", "firefox.exe"),
+            ("mozilla firefox", "firefox.exe"),
         ]
         for name, expected_exe in test_cases:
             result = open_app(name)
             self.assertEqual(result, f"Opened {name}")
-            mock_popen.assert_called_with([expected_exe], shell=False)
+            mock_startfile.assert_called_with(expected_exe)
 
-    @mock.patch("subprocess.Popen")
-    def test_reject_terminal_applications(self, mock_popen: mock.MagicMock) -> None:
+    @mock.patch("os.startfile", create=True)
+    def test_reject_terminal_applications(self, mock_startfile: mock.MagicMock) -> None:
         terminal_apps = ["cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "command prompt", "bash", "wsl", "wt"]
         for term_app in terminal_apps:
             result = open_app(term_app)
             self.assertTrue(result.startswith("Error:"), (term_app, result))
             self.assertIn("Terminal applications", result)
-            mock_popen.assert_not_called()
+            mock_startfile.assert_not_called()
 
-    @mock.patch("subprocess.Popen")
-    def test_open_custom_app_rejected_when_not_in_alias_list(self, mock_popen: mock.MagicMock) -> None:
+    @mock.patch("os.startfile", create=True)
+    def test_open_custom_app_rejected_when_not_in_alias_list(self, mock_startfile: mock.MagicMock) -> None:
         result = open_app("code.exe")
         self.assertTrue(result.startswith("Error:"))
         self.assertIn("not in the allowed list", result)
-        mock_popen.assert_not_called()
+        mock_startfile.assert_not_called()
 
-    @mock.patch("subprocess.Popen")
-    def test_reject_shell_injection_characters(self, mock_popen: mock.MagicMock) -> None:
+    @mock.patch("os.startfile", create=True)
+    def test_reject_shell_injection_characters(self, mock_startfile: mock.MagicMock) -> None:
         malicious_inputs = [
             "calc & notepad",
             "calc | dir",
@@ -280,14 +288,26 @@ class OpenAppTests(unittest.TestCase):
         for bad_app in malicious_inputs:
             result = open_app(bad_app)
             self.assertTrue(result.startswith("Error:"), (bad_app, result))
-            mock_popen.assert_not_called()
+            mock_startfile.assert_not_called()
 
-    @mock.patch("subprocess.Popen")
-    def test_missing_app_rejected_as_not_in_allowed_list(self, mock_popen: mock.MagicMock) -> None:
+    @mock.patch("os.startfile", create=True)
+    def test_missing_app_rejected_as_not_in_allowed_list(self, mock_startfile: mock.MagicMock) -> None:
         result = open_app("missing_app_xyz")
         self.assertTrue(result.startswith("Error:"))
         self.assertIn("not in the allowed list", result)
-        mock_popen.assert_not_called()
+        mock_startfile.assert_not_called()
+
+    @mock.patch("os.startfile", create=True, side_effect=FileNotFoundError("not found"))
+    def test_startfile_file_not_found_returns_error(self, mock_startfile: mock.MagicMock) -> None:
+        result = open_app("notepad")
+        self.assertEqual(result, "Error: Application 'notepad' not found.")
+        mock_startfile.assert_called_once_with("notepad.exe")
+
+    @mock.patch("os.startfile", create=True, side_effect=OSError("ShellExecute failed"))
+    def test_startfile_os_error_returns_error(self, mock_startfile: mock.MagicMock) -> None:
+        result = open_app("calc")
+        self.assertEqual(result, "Error: Failed to open 'calc': ShellExecute failed")
+        mock_startfile.assert_called_once_with("calc.exe")
 
     def test_open_app_validate_hook(self) -> None:
         self.assertTrue(hasattr(open_app, "validate"))

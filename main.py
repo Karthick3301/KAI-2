@@ -350,6 +350,7 @@ def main() -> None:
         print_color(f"Tools: {'on' if assistant.tools_enabled else 'off'}", "WHITE")
         print_color(f"Voice mode: {'on' if VOICE_MODE else 'off'}", "WHITE")
         print_color(f"Workspace: {assistant.app_config.workspace_dir}", "WHITE")
+        print_color(f"Desktop control: {'on' if assistant.app_config.desktop_control else 'off'}", "WHITE")
         saved_turns = sum(1 for m in assistant.get_history() if m.role in ("user", "assistant"))
         if saved_turns:
             print_color(

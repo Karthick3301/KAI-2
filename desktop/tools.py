@@ -4,8 +4,8 @@ Safe desktop tools: open_url and open_app (Windows).
 
 from __future__ import annotations
 
+import os
 import re
-import subprocess
 import webbrowser
 from typing import Any, Dict, Tuple
 from urllib.parse import urlsplit
@@ -22,6 +22,10 @@ WINDOWS_APP_ALIASES: Dict[str, str] = {
     "google chrome": "chrome.exe",
     "edge": "msedge.exe",
     "microsoft edge": "msedge.exe",
+    "brave": "brave.exe",
+    "brave browser": "brave.exe",
+    "firefox": "firefox.exe",
+    "mozilla firefox": "firefox.exe",
 }
 
 _PROHIBITED_TERMINAL_APPS = {
@@ -104,8 +108,7 @@ def open_app(app_name: str) -> str:
     target_executable = WINDOWS_APP_ALIASES[normalized_key]
 
     try:
-        # Launch without shell=True to avoid cmd.exe command injection vulnerabilities
-        subprocess.Popen([target_executable], shell=False)
+        os.startfile(target_executable)
         return f"Opened {cleaned}"
     except FileNotFoundError:
         return f"Error: Application '{cleaned}' not found."
