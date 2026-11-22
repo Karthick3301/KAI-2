@@ -1,15 +1,24 @@
 """Settings: friendly errors for bad numbers, sensible defaults, old persona files upgraded."""
-import os, unittest
+import os, sys, tempfile, unittest
 from unittest import mock
 
-import config as C
+# Stop the real .env file from loading during config tests
+with mock.patch("dotenv.load_dotenv"):
+    if "config" in sys.modules:
+        import importlib
+        C = importlib.reload(sys.modules["config"])
+    else:
+        import config as C
 
 
 def make(**env):
-    base = {"MODEL_PROVIDER": "ollama", "WORKSPACE_DIR": os.path.join(os.environ.get("TMPDIR", "/tmp"), "kai_cfg_ws"),
-            "PERSONA_FILE": os.path.join(os.environ.get("TMPDIR", "/tmp"), "kai_cfg_none.json")}
+    base = {
+        "MODEL_PROVIDER": "ollama",
+        "WORKSPACE_DIR": os.path.join(tempfile.gettempdir(), "kai_cfg_ws"),
+        "PERSONA_FILE": os.path.join(tempfile.gettempdir(), "kai_cfg_none.json"),
+    }
     base.update(env)
-    with mock.patch.dict(os.environ, base, clear=False):
+    with mock.patch.dict(os.environ, base, clear=True):
         return C.Config()
 
 
