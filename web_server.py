@@ -427,7 +427,11 @@ class Handler(BaseHTTPRequestHandler):
 
         # Local Ollama models
         ollama_names = list_ollama_models(mc.ollama_base_url)
-        if mc.provider == "ollama" and mc.name and mc.name not in ollama_names:
+        # Prioritize qwen2.5:7b at the very top of local models
+        if "qwen2.5:7b" in ollama_names:
+            ollama_names.remove("qwen2.5:7b")
+            ollama_names.insert(0, "qwen2.5:7b")
+        elif mc.provider == "ollama" and mc.name and mc.name not in ollama_names:
             ollama_names.insert(0, mc.name)
         for m in ollama_names:
             options.append({

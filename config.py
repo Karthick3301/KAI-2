@@ -158,7 +158,7 @@ class Config:
     def __init__(self) -> None:
         self.mistral_api_key: Optional[str] = os.getenv("MISTRAL_API_KEY") or None
         self.gemini_api_key: Optional[str] = os.getenv("GEMINI_API_KEY") or None
-        provider = os.getenv("MODEL_PROVIDER", "mistral").strip().lower()
+        provider = os.getenv("MODEL_PROVIDER", "ollama").strip().lower()
         if provider not in ("mistral", "ollama", "gemini"):
             raise ValueError("MODEL_PROVIDER must be 'mistral', 'ollama', or 'gemini'")
 
