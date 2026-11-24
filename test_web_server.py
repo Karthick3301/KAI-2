@@ -122,6 +122,20 @@ class WebServerTests(ServerCase):
         self.assertEqual(state["model"], "fake-model")
         self.assertEqual(state["memories"], ["likes tea"])
 
+    def test_hud_page(self):
+        resp, data = self.request("GET", "/hud")
+        self.assertEqual(resp.status, 200)
+        self.assertIn(b"KAI // HUD INTERFACE", data)
+        self.assertIn(b"hud-container", data)
+
+        resp_css, _ = self.request("GET", "/ui/hud.css")
+        self.assertEqual(resp_css.status, 200)
+        self.assertIn("text/css", resp_css.headers.get("Content-Type", ""))
+
+        resp_js, _ = self.request("GET", "/ui/hud.js")
+        self.assertEqual(resp_js.status, 200)
+        self.assertIn("application/javascript", resp_js.headers.get("Content-Type", ""))
+
     def test_api_system_stats(self):
         resp, data = self.request("GET", "/api/system")
         self.assertEqual(resp.status, 200)

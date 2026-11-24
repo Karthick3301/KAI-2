@@ -301,6 +301,46 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path in ("/hud", "/hud/", "/ui/hud.html"):
+            hud_page = STATIC_DIR / "ui" / "hud.html"
+            if not hud_page.exists():
+                return self._json({"error": "hud.html is missing"}, 500)
+            body = hud_page.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path in ("/hud.css", "/ui/hud.css"):
+            css_file = STATIC_DIR / "ui" / "hud.css"
+            if not css_file.exists():
+                return self._json({"error": "hud.css is missing"}, 404)
+            body = css_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path in ("/hud.js", "/ui/hud.js"):
+            js_file = STATIC_DIR / "ui" / "hud.js"
+            if not js_file.exists():
+                return self._json({"error": "hud.js is missing"}, 404)
+            body = js_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/api/state":
             return self._json(self._snapshot())
         if path == "/api/system":

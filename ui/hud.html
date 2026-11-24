@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KAI // HUD INTERFACE</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/ui/hud.css">
+</head>
+<body>
+  <div class="hud-container">
+    <!-- Top Bar -->
+    <header class="hud-topbar" role="banner">
+      <div class="brand-section">
+        <span class="brand-logo">KAI</span>
+        <span class="brand-sub">// MARK-II HUD</span>
+      </div>
+
+      <div class="status-badge-container">
+        <div id="statusBadge" class="status-badge" role="status" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="statusText">IDLE</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div id="liveClock" class="live-clock">--:--:--</div>
+        <a href="/" class="topbar-btn" title="Switch to Classic Web Interface">CLASSIC UI ↗</a>
+        <button id="fullscreenBtn" type="button" class="topbar-btn" title="Toggle Fullscreen (F11)">[ ⛶ ]</button>
+      </div>
+    </header>
+
+    <!-- Left Panel: Systems Telemetry -->
+    <aside class="hud-panel hud-systems" aria-label="Systems Telemetry">
+      <div class="panel-header">
+        <span>Systems // Telemetry</span>
+        <span id="sysPollIndicator">●</span>
+      </div>
+
+      <div class="systems-content">
+        <div class="gauges-row">
+          <!-- CPU Gauge -->
+          <div class="gauge-block">
+            <div style="position: relative; width: 96px; height: 96px;">
+              <svg class="gauge-svg" viewBox="0 0 100 100">
+                <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
+                <circle id="cpuCircle" class="gauge-progress" cx="50" cy="50" r="40"></circle>
+              </svg>
+              <div class="gauge-center">
+                <span id="cpuVal" class="gauge-val">--</span>
+                <span class="gauge-unit">%</span>
+              </div>
+            </div>
+            <span class="gauge-label">CPU LOAD</span>
+          </div>
+
+          <!-- Memory Gauge -->
+          <div class="gauge-block">
+            <div style="position: relative; width: 96px; height: 96px;">
+              <svg class="gauge-svg" viewBox="0 0 100 100">
+                <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
+                <circle id="memCircle" class="gauge-progress mem" cx="50" cy="50" r="40"></circle>
+              </svg>
+              <div class="gauge-center">
+                <span id="memVal" class="gauge-val">--</span>
+                <span class="gauge-unit">%</span>
+              </div>
+            </div>
+            <span class="gauge-label">MEMORY</span>
+          </div>
+        </div>
+
+        <!-- Network Graph -->
+        <div class="network-section">
+          <div class="net-header">
+            <span>NETWORK I/O</span>
+            <span id="netRateText" class="net-rate">-- KB/s</span>
+          </div>
+          <canvas id="netCanvas" class="net-canvas" width="260" height="55"></canvas>
+        </div>
+
+        <!-- Diagnostics Box -->
+        <div class="sys-info-box">
+          <div class="sys-info-row">
+            <span class="sys-info-k">RUNTIME</span>
+            <span id="infoRuntime" class="sys-info-v">LOCAL PYTHON</span>
+          </div>
+          <div class="sys-info-row">
+            <span class="sys-info-k">TELEMETRY</span>
+            <span id="infoTelemetry" class="sys-info-v">ACTIVE</span>
+          </div>
+          <div class="sys-info-row">
+            <span class="sys-info-k">AUDIO CHIME</span>
+            <span id="infoChime" class="sys-info-v">SYNTHESIZED</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Section: Animated Holographic Orb -->
+    <main class="hud-center" role="main" aria-label="Core State Visualizer">
+      <div class="reticle-container">
+        <div class="reticle-ring reticle-ring-1"></div>
+        <div class="reticle-ring reticle-ring-2"></div>
+        <div class="reticle-ring reticle-ring-3"></div>
+        <canvas id="orbCanvas" width="320" height="320" aria-label="Visual state orb"></canvas>
+      </div>
+      <div id="orbLabel" class="orb-status-text">CORE // IDLE</div>
+    </main>
+
+    <!-- Right Panel: Communications & Command -->
+    <section class="hud-panel hud-comms" aria-label="Communications Log">
+      <div class="panel-header">
+        <span>Communications // Log</span>
+        <button id="clearLogBtn" type="button" class="topbar-btn" style="padding: 2px 6px; font-size: 10px;">CLEAR</button>
+      </div>
+
+      <div id="chatLog" class="chat-log" role="log" aria-live="polite">
+        <!-- Messages appended dynamically -->
+        <div class="chat-msg system">
+          <div class="msg-meta">
+            <span class="msg-sender">[SYSTEM]</span>
+            <span class="msg-time">BOOT</span>
+          </div>
+          <div class="msg-body">KAI Tactical HUD initialized. All neural systems nominal.</div>
+        </div>
+      </div>
+
+      <!-- Command Bar -->
+      <footer class="hud-command">
+        <div class="input-row">
+          <textarea id="cmdInput" class="cmd-input" placeholder="Enter transmission or command..." rows="1" aria-label="Command message input"></textarea>
+        </div>
+        <div class="cmd-actions">
+          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Text-to-Speech Output" aria-pressed="false">VOICE: OFF</button>
+          <button id="micBtn" type="button" class="hud-btn" title="Hold or Click to Speak" aria-pressed="false">MIC</button>
+          <button id="stopBtn" type="button" class="hud-btn danger" title="Abort Active Transmission" disabled>STOP</button>
+          <button id="sendBtn" type="button" class="hud-btn primary" title="Transmit Message">TRANSMIT ↵</button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Footer Bar -->
+    <footer class="hud-footer" role="contentinfo">
+      <div class="footer-left">
+        <span>MODEL:</span>
+        <span id="footerModel" class="footer-highlight">INITIALIZING...</span>
+      </div>
+
+      <div class="footer-center">
+        <div class="footer-flag">
+          <span id="toolsFlagDot" class="flag-dot"></span>
+          <span>TOOLS: <strong id="toolsFlagText">OFF</strong></span>
+        </div>
+        <div class="footer-flag">
+          <span id="desktopFlagDot" class="flag-dot"></span>
+          <span>DESKTOP CONTROL: <strong id="desktopFlagText">OFF</strong></span>
+        </div>
+      </div>
+
+      <div class="footer-right">
+        <span>[F11] FULLSCREEN</span>
+        <a href="/" class="footer-link">CLASSIC UI ↗</a>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/ui/hud.js"></script>
+</body>
+</html>
