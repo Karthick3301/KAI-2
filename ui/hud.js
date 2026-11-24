@@ -3,13 +3,16 @@
 (function () {
   "use strict";
 
-  // State
-  let currentState = "IDLE"; // IDLE | LISTENING | THINKING | SPEAKING | MUTED
+  // State: IDLE | LISTENING | THINKING | SPEAKING | MUTED
+  let currentState = "IDLE";
   let isBusy = false;
   let streamAbort = null;
   let speakEnabled = localStorage.getItem("kai-hud-speak") === "on";
   let netHistory = new Array(30).fill(0);
   let animFrameId = null;
+
+  // Concentric ripples for LISTENING state
+  let ripples = [];
 
   // DOM Elements
   const statusBadge = document.getElementById("statusBadge");
@@ -70,6 +73,33 @@
     }
   });
 
+  /* ---------- Audio Chime (Web Audio API) ---------- */
+  function playJarvisChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      if (ctx.state === "suspended") ctx.resume();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(587.33, now); // D5
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.08); // A5
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.19);
+    } catch (e) {}
+  }
+
   /* ---------- State Management ---------- */
   function setState(state) {
     currentState = state;
@@ -81,7 +111,7 @@
     switch (state) {
       case "LISTENING":
         statusBadge.classList.add("listening");
-        orbLabel.textContent = "CORE // AUDIO INPUT";
+        orbLabel.textContent = "CORE // AUDIO INPUT DETECTED";
         break;
       case "THINKING":
         statusBadge.classList.add("thinking");
@@ -163,7 +193,7 @@
       updateGauge(memCircle, memVal, data.memory_percent);
 
       if (data.network_kbps !== null && data.network_kbps !== undefined) {
-        if (netRateText) netRateText.textContent = `${data.network_kbps.toFixed(1)} KB/s`;
+        if (netRateText) netRateText.textContent = `${Number(data.network_kbps).toFixed(1)} KB/s`;
         netHistory.shift();
         netHistory.push(Number(data.network_kbps) || 0);
       } else {
@@ -197,15 +227,13 @@
 
     ctx.clearRect(0, 0, w, h);
 
-    // Respect prefers-reduced-motion
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const speed = prefersReducedMotion ? 0 : 0.025;
 
     orbPhase += speed;
 
-    // Determine colors and radius based on state
-    let baseColor = "#00f0ff";
-    let glowColor = "rgba(0, 240, 255, 0.3)";
+    let baseColor = "#00d2be";
+    let glowColor = "rgba(0, 210, 190, 0.25)";
     let waveAmplitude = 4;
     let waveFreq = 6;
     let radius = 60;
@@ -213,25 +241,33 @@
     switch (currentState) {
       case "LISTENING":
         baseColor = "#00f0ff";
-        glowColor = "rgba(0, 240, 255, 0.5)";
-        waveAmplitude = 10 + Math.sin(orbPhase * 3) * 6;
+        glowColor = "rgba(0, 240, 255, 0.4)";
+        waveAmplitude = 7 + Math.sin(orbPhase * 3) * 4;
         waveFreq = 8;
-        radius = 65;
+        radius = 64;
+
+        // Radiating soundwave ripples
+        if (!prefersReducedMotion && Math.random() < 0.12) {
+          ripples.push({ r: radius, opacity: 0.8 });
+        }
         break;
+
       case "THINKING":
         baseColor = "#ffb800";
-        glowColor = "rgba(255, 184, 0, 0.4)";
-        waveAmplitude = 12;
-        waveFreq = 12;
-        radius = 62 + Math.sin(orbPhase * 5) * 4;
+        glowColor = "rgba(255, 184, 0, 0.45)";
+        waveAmplitude = 12 + Math.sin(orbPhase * 6) * 3;
+        waveFreq = 14;
+        radius = 60 + Math.sin(orbPhase * 5) * 4;
         break;
+
       case "SPEAKING":
         baseColor = "#2bf075";
         glowColor = "rgba(43, 240, 117, 0.5)";
-        waveAmplitude = 16 * Math.abs(Math.sin(orbPhase * 4));
+        waveAmplitude = 15 * Math.abs(Math.sin(orbPhase * 4.5));
         waveFreq = 10;
-        radius = 68;
+        radius = 66 + Math.sin(orbPhase * 2) * 3;
         break;
+
       case "MUTED":
         baseColor = "#5e829d";
         glowColor = "rgba(94, 130, 157, 0.2)";
@@ -239,6 +275,7 @@
         waveFreq = 4;
         radius = 55;
         break;
+
       case "IDLE":
       default:
         baseColor = "#00d2be";
@@ -249,21 +286,50 @@
         break;
     }
 
-    // Outer Glow Circle
-    const grad = ctx.createRadialGradient(cx, cy, radius * 0.4, cx, cy, radius * 1.5);
+    // Draw ripples (LISTENING mode)
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const rip = ripples[i];
+      rip.r += 1.8;
+      rip.opacity -= 0.015;
+      if (rip.opacity <= 0) {
+        ripples.splice(i, 1);
+        continue;
+      }
+      ctx.beginPath();
+      ctx.arc(cx, cy, rip.r, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(0, 240, 255, ${rip.opacity})`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+
+    // Outer Glow Radial Gradient
+    const grad = ctx.createRadialGradient(cx, cy, radius * 0.4, cx, cy, radius * 1.55);
     grad.addColorStop(0, glowColor);
     grad.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius * 1.5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius * 1.55, 0, Math.PI * 2);
     ctx.fill();
 
-    // Wavy Orb Contour
+    // Fast Rotating Orbital Rings in THINKING mode
+    if (currentState === "THINKING" && !prefersReducedMotion) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(orbPhase * 4);
+      ctx.strokeStyle = "rgba(255, 184, 0, 0.5)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 1.25, 0, Math.PI * 1.2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Wavy Contour Perimeter
     ctx.beginPath();
     const points = 72;
     for (let i = 0; i <= points; i++) {
       const angle = (i / points) * Math.PI * 2;
-      const offset = Math.sin(angle * waveFreq + orbPhase * 2) * waveAmplitude;
+      const offset = Math.sin(angle * waveFreq + orbPhase * 2.2) * waveAmplitude;
       const r = radius + offset;
       const x = cx + Math.cos(angle) * r;
       const y = cy + Math.sin(angle) * r;
@@ -275,16 +341,17 @@
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // Inner Core Pulsing Ring
+    // Inner Concentric Ring
     ctx.beginPath();
-    ctx.arc(cx, cy, radius * 0.5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius * 0.48, 0, Math.PI * 2);
     ctx.strokeStyle = glowColor;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Particle nodes on perimeter
-    for (let j = 0; j < 6; j++) {
-      const pAngle = orbPhase + (j * Math.PI) / 3;
+    // Perimeter Nodes
+    const nodeCount = currentState === "THINKING" ? 8 : 6;
+    for (let j = 0; j < nodeCount; j++) {
+      const pAngle = orbPhase + (j * Math.PI * 2) / nodeCount;
       const px = cx + Math.cos(pAngle) * (radius + 2);
       const py = cy + Math.sin(pAngle) * (radius + 2);
       ctx.beginPath();
@@ -298,7 +365,7 @@
     }
   }
 
-  // Animation lifecycle
+  // Animation tab-visibility pausing
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       if (!animFrameId) animFrameId = requestAnimationFrame(renderOrb);
@@ -311,6 +378,105 @@
   });
 
   animFrameId = requestAnimationFrame(renderOrb);
+
+  /* ---------- Text-to-Speech (Speaker) ---------- */
+  function speakText(text) {
+    if (!speakEnabled || !("speechSynthesis" in window) || !text) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(text);
+      utt.rate = 1.05;
+      utt.onstart = () => {
+        if (currentState !== "LISTENING" && currentState !== "THINKING") {
+          setState("SPEAKING");
+        }
+      };
+      utt.onend = () => {
+        if (!isBusy) setState("IDLE");
+      };
+      utt.onerror = () => {
+        if (!isBusy) setState("IDLE");
+      };
+      window.speechSynthesis.speak(utt);
+    } catch (e) {}
+  }
+
+  /* ---------- Speech-to-Text (Microphone) ---------- */
+  (function setupMic() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!micBtn) return;
+    if (!SR) {
+      micBtn.disabled = true;
+      micBtn.title = "Voice input not supported in this browser";
+      return;
+    }
+
+    let recognition = null;
+    let transcriptText = "";
+
+    function stopRecognition() {
+      if (recognition) {
+        try { recognition.stop(); } catch (e) {}
+        recognition = null;
+      }
+      micBtn.classList.remove("active");
+      micBtn.setAttribute("aria-pressed", "false");
+      if (!isBusy) setState("IDLE");
+    }
+
+    function startRecognition() {
+      if (isBusy || recognition) return;
+      transcriptText = "";
+      recognition = new SR();
+      recognition.lang = "en-US";
+      recognition.continuous = false;
+      recognition.interimResults = true;
+
+      setState("LISTENING");
+      micBtn.classList.add("active");
+      micBtn.setAttribute("aria-pressed", "true");
+
+      recognition.onresult = (e) => {
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const t = e.results[i][0].transcript;
+          if (e.results[i].isFinal) transcriptText += t + " ";
+          else interim += t;
+        }
+        if (cmdInput) {
+          cmdInput.value = (transcriptText + interim).trim();
+          cmdInput.style.height = "auto";
+          cmdInput.style.height = Math.min(90, cmdInput.scrollHeight) + "px";
+        }
+      };
+
+      recognition.onerror = () => {
+        stopRecognition();
+      };
+
+      recognition.onend = () => {
+        const text = (transcriptText.trim() || (cmdInput ? cmdInput.value.trim() : ""));
+        stopRecognition();
+        if (text) {
+          sendMessage();
+        }
+      };
+
+      try {
+        recognition.start();
+      } catch (e) {
+        stopRecognition();
+      }
+    }
+
+    micBtn.onclick = () => {
+      if (recognition) {
+        stopRecognition();
+      } else {
+        startRecognition();
+      }
+    };
+  })();
 
   /* ---------- Initial State Load (/api/state) ---------- */
   async function loadState() {
@@ -329,14 +495,13 @@
         toolsFlagText.textContent = on ? "ON" : "OFF";
       }
 
-      // Check desktop control if present in config
       if (desktopFlagDot && desktopFlagText) {
         const dt = Boolean(state.desktop_control);
         desktopFlagDot.classList.toggle("on", dt);
         desktopFlagText.textContent = dt ? "ON" : "OFF";
       }
 
-      // Load recent history
+      // Load initial chat history
       if (Array.isArray(state.history) && state.history.length > 0) {
         state.history.forEach((m) => {
           appendMessage(m.role === "assistant" ? "KAI" : "YOU", m.content);
@@ -383,6 +548,54 @@
     return body;
   }
 
+  function appendApprovalCard(ev) {
+    if (!chatLog) return;
+    const card = document.createElement("div");
+    card.className = "chat-msg system";
+    card.style.borderColor = "var(--accent-warn)";
+
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    meta.innerHTML = `<span class="msg-sender" style="color:var(--accent-warn)">[APPROVAL REQUIRED]</span><span class="msg-time">${formatTime()}</span>`;
+
+    const body = document.createElement("div");
+    body.className = "msg-body";
+    body.textContent = ev.message;
+
+    const btnRow = document.createElement("div");
+    btnRow.style.display = "flex";
+    btnRow.style.gap = "8px";
+    btnRow.style.marginTop = "8px";
+
+    const yesBtn = document.createElement("button");
+    yesBtn.className = "hud-btn primary";
+    yesBtn.textContent = "ALLOW";
+
+    const noBtn = document.createElement("button");
+    noBtn.className = "hud-btn danger";
+    noBtn.textContent = "DENY";
+
+    const answer = async (allow) => {
+      yesBtn.disabled = noBtn.disabled = true;
+      body.textContent += allow ? "\n[DECISION: ALLOWED]" : "\n[DECISION: DENIED]";
+      try {
+        await fetch("/api/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: ev.id, allow }),
+        });
+      } catch (e) {}
+    };
+
+    yesBtn.onclick = () => answer(true);
+    noBtn.onclick = () => answer(false);
+
+    btnRow.append(yesBtn, noBtn);
+    card.append(meta, body, btnRow);
+    chatLog.appendChild(card);
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
   if (clearLogBtn) {
     clearLogBtn.onclick = () => {
       if (chatLog) {
@@ -405,11 +618,14 @@
       speakEnabled = !speakEnabled;
       localStorage.setItem("kai-hud-speak", speakEnabled ? "on" : "off");
       updateSpeakBtn();
+      if (!speakEnabled && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
     };
     updateSpeakBtn();
   }
 
-  // Auto-resize input
+  // Auto-resize input & Enter key
   if (cmdInput) {
     cmdInput.addEventListener("input", () => {
       cmdInput.style.height = "auto";
@@ -446,7 +662,6 @@
 
     streamAbort = new AbortController();
 
-    // Create assistant reply bubble
     const replyBody = appendMessage("KAI", "");
     const dots = document.createElement("span");
     dots.className = "thinking-dots";
@@ -496,9 +711,18 @@
             fullReply += ev.text;
             replyBody.textContent = fullReply;
             chatLog.scrollTop = chatLog.scrollHeight;
+          } else if (ev.type === "event") {
+            // Background tool progress event
+            if (orbLabel) orbLabel.textContent = `CORE // ${ev.text.toUpperCase()}`;
+          } else if (ev.type === "confirm") {
+            appendApprovalCard(ev);
           } else if (ev.type === "done") {
             if (firstToken) {
               replyBody.textContent = ev.reply || "";
+            }
+            playJarvisChime();
+            if (speakEnabled) {
+              speakText(ev.reply || fullReply);
             }
           } else if (ev.type === "error") {
             replyBody.textContent += `\n[Error: ${ev.text}]`;
@@ -507,14 +731,16 @@
       }
     } catch (e) {
       if (e.name === "AbortError") {
-        replyBody.textContent += " [Aborted]";
+        replyBody.textContent += " [Transmission Aborted]";
       } else {
         replyBody.textContent = `[Network Error: ${e.message}]`;
       }
     } finally {
       isBusy = false;
       streamAbort = null;
-      setState("IDLE");
+      if (!speakEnabled || !window.speechSynthesis || !window.speechSynthesis.speaking) {
+        setState("IDLE");
+      }
       if (stopBtn) stopBtn.disabled = true;
       if (sendBtn) sendBtn.disabled = false;
       if (cmdInput) cmdInput.focus();
@@ -526,6 +752,10 @@
       if (streamAbort) {
         streamAbort.abort();
       }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      setState("IDLE");
     };
   }
 })();
