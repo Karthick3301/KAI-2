@@ -5,15 +5,17 @@ server-readiness polling, and UI launch modes (native desktop window or browser)
 
 from __future__ import annotations
 
+import argparse
 import json
 import socket
 import threading
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 # Native desktop window specifications
 WINDOW_TITLE = "KAI"
@@ -24,6 +26,18 @@ MIN_WINDOW_HEIGHT = 600
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
+
+
+def get_launch_mode(args: Any) -> str:
+    """Determine the launch mode ('window', 'web', or 'cli').
+
+    Default when no mode flag is specified is 'web'.
+    """
+    if getattr(args, "window", False):
+        return "window"
+    if getattr(args, "cli", False):
+        return "cli"
+    return "web"
 
 
 def is_port_in_use(port: int, host: str = DEFAULT_HOST) -> bool:
@@ -140,3 +154,94 @@ def start_server_thread(server: ThreadingHTTPServer) -> threading.Thread:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return thread
+
+
+def open_browser(url: str) -> bool:
+    """Open URL in the user's default web browser."""
+    return webbrowser.open(url)
+
+
+def launch_window(url: str) -> bool:
+    """Open the URL in a native desktop window using pywebview.
+
+    If pywebview is not installed, prints an informative message and
+    falls back to open_browser.
+
+    Returns:
+        True if the native window was opened and blocked until closed,
+        False if fell back to browser.
+    """
+    try:
+        import webview
+    except ImportError:
+        print("pywebview is not installed. Install it with: pip install pywebview")
+        print("Falling back to opening the default browser...")
+        open_browser(url)
+        return False
+
+    webview.create_window(
+        title=WINDOW_TITLE,
+        url=url,
+        width=WINDOW_WIDTH,
+        height=WINDOW_HEIGHT,
+        min_size=(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT),
+    )
+    webview.start()
+    return True
+
+
+def launch(
+    mode: str = "web",
+    port: int = DEFAULT_PORT,
+    host: str = DEFAULT_HOST,
+    no_tools: bool = False,
+    history_file: Optional[str] = None,
+) -> None:
+    """Launch KAI in the specified mode ('web' or 'window')."""
+    target_port, already_running = get_target_port(default_port=port, host=host)
+    url = f"http://{host}:{target_port}"
+
+    server: Optional[ThreadingHTTPServer] = None
+    if not already_running:
+        server = create_server(port=target_port, host=host, no_tools=no_tools, history_file=history_file)
+        start_server_thread(server)
+        print(f"Starting KAI web server at {url}...")
+        if not wait_for_server(f"{url}/api/state", timeout=10.0):
+            print("Warning: Timed out waiting for server to respond. Attempting to open anyway...")
+    else:
+        print(f"Reusing existing KAI server at {url}...")
+
+    if mode == "window":
+        print(f"Opening KAI in native desktop window: {url}")
+        window_launched = False
+        try:
+            window_launched = launch_window(url)
+        finally:
+            if window_launched and server:
+                server.shutdown()
+                server.server_close()
+
+        if not window_launched and server:
+            # Fell back to browser; keep server alive until Ctrl+C
+            print("KAI web server is running. Press Ctrl+C to stop.")
+            try:
+                while True:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                print("\nStopping server...")
+            finally:
+                server.shutdown()
+                server.server_close()
+    else:
+        print(f"Opening KAI in web browser: {url}")
+        open_browser(url)
+        if server:
+            print("KAI web server is running. Press Ctrl+C to stop.")
+            try:
+                while True:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                print("\nStopping server...")
+            finally:
+                server.shutdown()
+                server.server_close()
