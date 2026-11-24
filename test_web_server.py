@@ -160,6 +160,14 @@ class WebServerTests(ServerCase):
             stats = json.loads(data)
             self.assertEqual(stats, {"cpu_percent": None, "memory_percent": None, "network_kbps": None})
 
+    def test_api_system_stats_mocked_cpu(self):
+        from unittest import mock
+        with mock.patch("psutil.cpu_percent", return_value=37.5):
+            resp, data = self.request("GET", "/api/system")
+            self.assertEqual(resp.status, 200)
+            stats = json.loads(data)
+            self.assertEqual(stats["cpu_percent"], 37.5)
+
     def test_chat_streams_tokens_and_events(self):
         resp, data = self.request("POST", "/api/chat", {"message": "hi"})
         evs = self.events(data)

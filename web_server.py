@@ -63,6 +63,44 @@ _net_lock = threading.Lock()
 _last_net_bytes: Optional[int] = None
 _last_net_time: Optional[float] = None
 
+_cpu_lock = threading.Lock()
+_latest_cpu_percent: Optional[float] = None
+_cpu_sampler_thread: Optional[threading.Thread] = None
+_cpu_sampler_stop = threading.Event()
+
+
+def start_cpu_sampler(interval: float = 1.0) -> None:
+    """Start background sampler thread to keep psutil.cpu_percent primed on a single persistent thread."""
+    global _cpu_sampler_thread
+    with _cpu_lock:
+        if _cpu_sampler_thread is not None and _cpu_sampler_thread.is_alive():
+            return
+        try:
+            import psutil
+        except ImportError:
+            return
+
+        def _sampler() -> None:
+            global _latest_cpu_percent
+            try:
+                import psutil
+                psutil.cpu_percent(interval=None)  # prime baseline on this thread
+            except Exception:
+                return
+            while not _cpu_sampler_stop.is_set():
+                if _cpu_sampler_stop.wait(interval):
+                    break
+                try:
+                    val = float(psutil.cpu_percent(interval=None))
+                    with _cpu_lock:
+                        _latest_cpu_percent = val
+                except Exception:
+                    pass
+
+        _cpu_sampler_stop.clear()
+        _cpu_sampler_thread = threading.Thread(target=_sampler, daemon=True, name="kai-cpu-sampler")
+        _cpu_sampler_thread.start()
+
 
 def get_system_stats() -> Dict[str, Optional[float]]:
     """Return CPU, RAM, and network utilization using psutil if available."""
@@ -72,7 +110,16 @@ def get_system_stats() -> Dict[str, Optional[float]]:
         return {"cpu_percent": None, "memory_percent": None, "network_kbps": None}
 
     try:
-        cpu = float(psutil.cpu_percent(interval=None))
+        start_cpu_sampler()
+
+        # If psutil.cpu_percent is mocked in a test, calling it directly returns the mock
+        cpu_raw = psutil.cpu_percent(interval=None)
+        with _cpu_lock:
+            if _latest_cpu_percent is not None and (cpu_raw == 0.0 or cpu_raw is None):
+                cpu = _latest_cpu_percent
+            else:
+                cpu = float(cpu_raw) if cpu_raw is not None else None
+
         mem = float(psutil.virtual_memory().percent)
 
         net_kbps = 0.0
@@ -665,6 +712,7 @@ def make_server(assistant: Any, host: str = "127.0.0.1", port: int = 8000, store
                 old_history_file: Optional[str] = None) -> ThreadingHTTPServer:
     # Desktop confirm-risk tools are denied by default in the web UI until a web confirmation UI is built
     assistant.desktop_confirm = None
+    start_cpu_sampler()
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     server.state = KaiState(assistant, store)  # type: ignore[attr-defined]
