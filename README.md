@@ -60,6 +60,8 @@ python -m pip install -r requirements.txt
 # python -m pip install -r requirements-voice.txt
 # optional desktop window mode:
 # python -m pip install pywebview
+# optional HUD system stats:
+# python -m pip install psutil
 copy env.example .env
 ```
 
@@ -108,6 +110,22 @@ python main.py --window
 ```
 
 > **Note:** Desktop window mode requires `pywebview` (`pip install pywebview`). If `pywebview` is not installed, KAI prints a message and automatically falls back to opening your browser instead of crashing.
+
+### Tactical HUD Interface
+
+Opens KAI in a futuristic Jarvis-style HUD interface (dark cyberpunk aesthetic, animated core orb, systems telemetry gauges, network activity graph, communications log, and voice controls):
+
+```powershell
+# Open HUD in your default web browser:
+python main.py --ui hud
+# or explicitly:
+python main.py --web --ui hud
+
+# Open HUD in a native desktop window:
+python main.py --window --ui hud
+```
+
+You can also toggle between the Classic UI and HUD UI at any time using the one-click switcher button in the top navigation bar of either interface, or by navigating directly to `http://127.0.0.1:8000/hud`.
 
 ### Terminal (CLI) mode
 
