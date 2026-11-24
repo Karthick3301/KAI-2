@@ -1449,3 +1449,35 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("memor
 
 api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loadModels(); })
   .catch(() => { $("statusText").textContent = "server not reachable"; });
+
+/* ---------- Notification Polling (Reminders & Routines) ---------- */
+(function() {
+  const seenNotifIds = new Set();
+  let firstPoll = true;
+
+  async function pollNotifications() {
+    try {
+      const res = await fetch("/api/notifications");
+      if (!res.ok) return;
+      const data = await res.json();
+      const notifs = data.notifications || [];
+
+      for (const n of notifs) {
+        if (!seenNotifIds.has(n.id)) {
+          seenNotifIds.add(n.id);
+          if (!firstPoll || n.status === "missed") {
+            if (n.status === "fired") {
+              addAssistant(`🔔 Reminder: ${n.message}`);
+            } else if (n.status === "missed") {
+              addNote(`⚠️ ${n.text}`);
+            }
+          }
+        }
+      }
+      firstPoll = false;
+    } catch (e) {}
+  }
+
+  setInterval(pollNotifications, 2500);
+  pollNotifications();
+})();

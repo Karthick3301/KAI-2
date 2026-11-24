@@ -744,6 +744,7 @@
       if (stopBtn) stopBtn.disabled = true;
       if (sendBtn) sendBtn.disabled = false;
       if (cmdInput) cmdInput.focus();
+      loadTasks();
     }
   }
 
@@ -758,4 +759,187 @@
       setState("IDLE");
     };
   }
+
+  /* ---------- Tasks & Routines Manager ---------- */
+  const remindersList = document.getElementById("remindersList");
+  const routinesList = document.getElementById("routinesList");
+  const tasksCountBadge = document.getElementById("tasksCountBadge");
+
+  function formatTimeLeft(dueTimestamp) {
+    const diffSec = (dueTimestamp * 1000) - Date.now();
+    if (diffSec <= 0) return "due now";
+    const diffMin = Math.round(diffSec / 60000);
+    if (diffMin < 60) return `in ${diffMin} min`;
+    const hours = Math.floor(diffMin / 60);
+    const mins = diffMin % 60;
+    if (hours < 24) return mins ? `in ${hours}h ${mins}m` : `in ${hours}h`;
+    const days = Math.floor(hours / 24);
+    return `in ${days}d`;
+  }
+
+  async function loadTasks() {
+    try {
+      const [remsRes, routsRes] = await Promise.all([
+        fetch("/api/reminders", { cache: "no-store" }),
+        fetch("/api/routines", { cache: "no-store" }),
+      ]);
+      const remsData = remsRes.ok ? await remsRes.json() : { reminders: [] };
+      const routsData = routsRes.ok ? await routsRes.json() : { routines: [] };
+
+      const reminders = remsData.reminders || [];
+      const routines = routsData.routines || [];
+
+      if (tasksCountBadge) {
+        tasksCountBadge.textContent = String(reminders.length + routines.length);
+      }
+
+      // Render Reminders
+      if (remindersList) {
+        remindersList.innerHTML = "";
+        if (reminders.length === 0) {
+          remindersList.innerHTML = '<div class="tasks-empty">No active reminders</div>';
+        } else {
+          reminders.forEach((r) => {
+            const item = document.createElement("div");
+            item.className = "task-item";
+
+            const info = document.createElement("div");
+            info.className = "task-info";
+
+            const msg = document.createElement("div");
+            msg.className = "task-msg";
+            msg.textContent = r.message;
+
+            const meta = document.createElement("div");
+            meta.className = "task-meta";
+            meta.textContent = `${formatTimeLeft(r.due_timestamp)} • ${r.due_at.substring(11, 16)}`;
+
+            info.appendChild(msg);
+            info.appendChild(meta);
+
+            const delBtn = document.createElement("button");
+            delBtn.className = "task-del-btn";
+            delBtn.textContent = "×";
+            delBtn.title = "Delete reminder";
+            delBtn.onclick = async (e) => {
+              e.stopPropagation();
+              await fetch(`/api/reminders?id=${r.id}`, { method: "DELETE" });
+              loadTasks();
+            };
+
+            item.appendChild(info);
+            item.appendChild(delBtn);
+            remindersList.appendChild(item);
+          });
+        }
+      }
+
+      // Render Routines
+      if (routinesList) {
+        routinesList.innerHTML = "";
+        if (routines.length === 0) {
+          routinesList.innerHTML = '<div class="tasks-empty">No routines configured</div>';
+        } else {
+          routines.forEach((rt) => {
+            const item = document.createElement("div");
+            item.className = "routine-item";
+
+            const info = document.createElement("div");
+            info.className = "routine-info";
+
+            const title = document.createElement("div");
+            title.className = "routine-title";
+            title.textContent = rt.title;
+
+            const meta = document.createElement("div");
+            meta.className = "routine-meta";
+            meta.textContent = `${rt.frequency} @ ${rt.time_str}`;
+
+            info.appendChild(title);
+            info.appendChild(meta);
+
+            const actions = document.createElement("div");
+            actions.className = "routine-actions";
+
+            const toggleBtn = document.createElement("button");
+            toggleBtn.className = `routine-toggle-btn ${rt.enabled ? "on" : ""}`;
+            toggleBtn.textContent = rt.enabled ? "ON" : "OFF";
+            toggleBtn.title = rt.enabled ? "Disable routine" : "Enable routine";
+            toggleBtn.onclick = async (e) => {
+              e.stopPropagation();
+              await fetch("/api/routines", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: rt.id, action: "toggle" }),
+              });
+              loadTasks();
+            };
+
+            const delBtn = document.createElement("button");
+            delBtn.className = "task-del-btn";
+            delBtn.textContent = "×";
+            delBtn.title = "Delete routine";
+            delBtn.onclick = async (e) => {
+              e.stopPropagation();
+              await fetch(`/api/routines?id=${rt.id}`, { method: "DELETE" });
+              loadTasks();
+            };
+
+            actions.appendChild(toggleBtn);
+            actions.appendChild(delBtn);
+
+            item.appendChild(info);
+            item.appendChild(actions);
+            routinesList.appendChild(item);
+          });
+        }
+      }
+    } catch (e) {
+      console.warn("Could not load tasks:", e);
+    }
+  }
+
+  setInterval(loadTasks, 10000);
+  loadTasks();
+
+  /* ---------- Notification Delivery & Audio Chime ---------- */
+  const seenNotificationIds = new Set();
+  let initialNotificationsLoaded = false;
+
+  async function pollNotifications() {
+    try {
+      const res = await fetch("/api/notifications", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const notifs = data.notifications || [];
+
+      let hasNewFired = false;
+
+      for (const n of notifs) {
+        if (!seenNotificationIds.has(n.id)) {
+          seenNotificationIds.add(n.id);
+          if (initialNotificationsLoaded || n.status === "missed") {
+            if (n.status === "fired") {
+              appendMessage("KAI", `🔔 [REMINDER] ${n.message}`);
+              hasNewFired = true;
+            } else if (n.status === "missed") {
+              appendMessage("SYSTEM", `⚠️ ${n.text}`);
+              hasNewFired = true;
+            }
+          }
+        }
+      }
+
+      if (hasNewFired) {
+        playJarvisChime();
+        loadTasks();
+      }
+      initialNotificationsLoaded = true;
+    } catch (e) {
+      console.warn("Error polling notifications:", e);
+    }
+  }
+
+  setInterval(pollNotifications, 2500);
+  pollNotifications();
 })();

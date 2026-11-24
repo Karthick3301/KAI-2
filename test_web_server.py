@@ -137,12 +137,20 @@ class WebServerTests(ServerCase):
         self.assertEqual(resp.status, 200)
         self.assertIn(b"KAI // HUD INTERFACE", data)
         self.assertIn(b"hud-container", data)
+        self.assertIn(b"tasks-section", data)
+        self.assertIn(b"tasks-container", data)
 
         resp_css, _ = self.request("GET", "/ui/hud.css")
         self.assertEqual(resp_css.status, 200)
         self.assertIn("text/css", resp_css.headers.get("Content-Type", ""))
 
         resp_js, _ = self.request("GET", "/ui/hud.js")
+        self.assertEqual(resp_js.status, 200)
+        self.assertIn("application/javascript", resp_js.headers.get("Content-Type", ""))
+
+        resp_app, _ = self.request("GET", "/app.js")
+        self.assertEqual(resp_app.status, 200)
+        self.assertIn("application/javascript", resp_app.headers.get("Content-Type", ""))
         self.assertEqual(resp_js.status, 200)
         self.assertIn("application/javascript", resp_js.headers.get("Content-Type", ""))
 
