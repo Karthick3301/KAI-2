@@ -40,6 +40,12 @@ def get_launch_mode(args: Any) -> str:
     return "web"
 
 
+def get_launch_url(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, ui: str = "classic") -> str:
+    """Construct the target URL for the given host, port, and UI mode."""
+    path = "/hud" if (ui or "").strip().lower() == "hud" else ""
+    return f"http://{host}:{port}{path}"
+
+
 def is_port_in_use(port: int, host: str = DEFAULT_HOST) -> bool:
     """Check whether a TCP port is in use and accepting connections or already bound."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -196,23 +202,25 @@ def launch(
     host: str = DEFAULT_HOST,
     no_tools: bool = False,
     history_file: Optional[str] = None,
+    ui: str = "classic",
 ) -> None:
-    """Launch KAI in the specified mode ('web' or 'window')."""
+    """Launch KAI in the specified mode ('web' or 'window') and UI ('classic' or 'hud')."""
     target_port, already_running = get_target_port(default_port=port, host=host)
-    url = f"http://{host}:{target_port}"
+    base_url = f"http://{host}:{target_port}"
+    url = get_launch_url(host=host, port=target_port, ui=ui)
 
     server: Optional[ThreadingHTTPServer] = None
     if not already_running:
         server = create_server(port=target_port, host=host, no_tools=no_tools, history_file=history_file)
         start_server_thread(server)
-        print(f"Starting KAI web server at {url}...")
-        if not wait_for_server(f"{url}/api/state", timeout=10.0):
+        print(f"Starting KAI web server at {base_url}...")
+        if not wait_for_server(f"{base_url}/api/state", timeout=10.0):
             print("Warning: Timed out waiting for server to respond. Attempting to open anyway...")
     else:
-        print(f"Reusing existing KAI server at {url}...")
+        print(f"Reusing existing KAI server at {base_url}...")
 
     if mode == "window":
-        print(f"Opening KAI in native desktop window: {url}")
+        print(f"Opening KAI ({ui} UI) in native desktop window: {url}")
         window_launched = False
         try:
             window_launched = launch_window(url)
@@ -233,7 +241,7 @@ def launch(
                 server.shutdown()
                 server.server_close()
     else:
-        print(f"Opening KAI in web browser: {url}")
+        print(f"Opening KAI ({ui} UI) in web browser: {url}")
         open_browser(url)
         if server:
             print("KAI web server is running. Press Ctrl+C to stop.")

@@ -303,6 +303,7 @@ def parse_arguments(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--web", action="store_true", default=False, help="Launch web UI in default browser")
     parser.add_argument("--window", action="store_true", default=False, help="Launch web UI in native desktop window")
     parser.add_argument("--cli", action="store_true", default=False, help="Run terminal interactive CLI assistant")
+    parser.add_argument("--ui", choices=["classic", "hud"], default="classic", help="UI layout: classic (default) or hud")
     parser.add_argument("--port", type=int, default=8000, help="Web server port (default: 8000)")
     parser.add_argument("--no-tools", action="store_true", default=False)
     parser.add_argument("--clear", action="store_true", default=False, help="Clear session history on start")
@@ -394,7 +395,7 @@ def main() -> None:
 
     if args.help:
         print_header()
-        print("Usage: python main.py [--web | --window | --cli] [--port PORT] [--no-tools] [--clear] [--debug] [--voice] [--no-stream]")
+        print("Usage: python main.py [--web | --window | --cli] [--ui classic|hud] [--port PORT] [--no-tools] [--clear] [--debug] [--voice] [--no-stream]")
         show_help()
         return
 
@@ -409,6 +410,7 @@ def main() -> None:
             port=args.port,
             no_tools=args.no_tools,
             history_file=args.history_file,
+            ui=args.ui,
         )
 
 

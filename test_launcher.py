@@ -175,6 +175,27 @@ class TestFlagParsing(unittest.TestCase):
         self.assertTrue(args.no_tools)
         self.assertTrue(args.clear)
 
+    def test_ui_flag_and_url_generation(self):
+        """Test --ui flag chooses classic or hud, generating the right URL."""
+        # Default UI is classic
+        args_default = parse_arguments([])
+        self.assertEqual(args_default.ui, "classic")
+        self.assertEqual(launcher.get_launch_url(port=8000, ui=args_default.ui), "http://127.0.0.1:8000")
+
+        # Explicit classic
+        args_classic = parse_arguments(["--ui", "classic"])
+        self.assertEqual(args_classic.ui, "classic")
+        self.assertEqual(launcher.get_launch_url(port=8000, ui=args_classic.ui), "http://127.0.0.1:8000")
+
+        # Explicit hud
+        args_hud = parse_arguments(["--ui", "hud"])
+        self.assertEqual(args_hud.ui, "hud")
+        self.assertEqual(launcher.get_launch_url(port=8000, ui=args_hud.ui), "http://127.0.0.1:8000/hud")
+
+        # Custom port + hud
+        args_port_hud = parse_arguments(["--port", "9050", "--ui", "hud"])
+        self.assertEqual(launcher.get_launch_url(port=args_port_hud.port, ui=args_port_hud.ui), "http://127.0.0.1:9050/hud")
+
 
 if __name__ == "__main__":
     unittest.main()
