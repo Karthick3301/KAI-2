@@ -35,6 +35,7 @@ class FakeAssistant:
         self.persona = Persona(name="KAI", role="helper")
         self.model_config = SimpleNamespace(name="fake-model", provider="fake", ollama_base_url="http://x")
         self.config = SimpleNamespace(gemini_api_key=None, mistral_api_key=None)
+        self.app_config = SimpleNamespace(desktop_control=False)
         self.tools_enabled = True
         self.memory = FakeMemory()
         self.confirm = None
@@ -167,6 +168,17 @@ class WebServerTests(ServerCase):
             self.assertEqual(resp.status, 200)
             stats = json.loads(data)
             self.assertEqual(stats["cpu_percent"], 37.5)
+
+    def test_state_desktop_control_flag(self):
+        self.assistant.app_config.desktop_control = True
+        resp, data = self.request("GET", "/api/state")
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(json.loads(data)["desktop_control"])
+
+        self.assistant.app_config.desktop_control = False
+        resp, data = self.request("GET", "/api/state")
+        self.assertEqual(resp.status, 200)
+        self.assertFalse(json.loads(data)["desktop_control"])
 
     def test_chat_streams_tokens_and_events(self):
         resp, data = self.request("POST", "/api/chat", {"message": "hi"})

@@ -295,6 +295,7 @@ class Handler(BaseHTTPRequestHandler):
             "chat_id": self.state.chat_id,
             "docs": self.state.documents().summary(self.state.documents().load()),
             "tools": bool(a.tools_enabled),
+            "desktop_control": bool(getattr(getattr(a, "app_config", None), "desktop_control", False)),
             "memories": list(a.memory.facts),
             "history": history,
         }
