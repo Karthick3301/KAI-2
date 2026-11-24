@@ -7,3 +7,5 @@ pypdf>=4.0.0
 # python -m pip install -r requirements-voice.txt
 # Desktop window mode is optional - run:
 # python -m pip install pywebview
+# HUD system stats are optional - run:
+# python -m pip install psutil

@@ -122,6 +122,30 @@ class WebServerTests(ServerCase):
         self.assertEqual(state["model"], "fake-model")
         self.assertEqual(state["memories"], ["likes tea"])
 
+    def test_api_system_stats(self):
+        resp, data = self.request("GET", "/api/system")
+        self.assertEqual(resp.status, 200)
+        stats = json.loads(data)
+        self.assertIn("cpu_percent", stats)
+        self.assertIn("memory_percent", stats)
+        self.assertIn("network_kbps", stats)
+
+    def test_api_system_stats_missing_psutil(self):
+        from unittest import mock
+        import builtins
+        orig_import = builtins.__import__
+
+        def mock_import(name, *args, **kwargs):
+            if name == "psutil":
+                raise ImportError("No module named 'psutil'")
+            return orig_import(name, *args, **kwargs)
+
+        with mock.patch("builtins.__import__", side_effect=mock_import):
+            resp, data = self.request("GET", "/api/system")
+            self.assertEqual(resp.status, 200)
+            stats = json.loads(data)
+            self.assertEqual(stats, {"cpu_percent": None, "memory_percent": None, "network_kbps": None})
+
     def test_chat_streams_tokens_and_events(self):
         resp, data = self.request("POST", "/api/chat", {"message": "hi"})
         evs = self.events(data)

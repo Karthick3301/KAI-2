@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -56,6 +57,46 @@ def _host_only(value: str) -> str:
     if value.startswith("["):
         return value.split("]")[0] + "]"
     return value.split(":")[0]
+
+
+_net_lock = threading.Lock()
+_last_net_bytes: Optional[int] = None
+_last_net_time: Optional[float] = None
+
+
+def get_system_stats() -> Dict[str, Optional[float]]:
+    """Return CPU, RAM, and network utilization using psutil if available."""
+    try:
+        import psutil
+    except ImportError:
+        return {"cpu_percent": None, "memory_percent": None, "network_kbps": None}
+
+    try:
+        cpu = float(psutil.cpu_percent(interval=None))
+        mem = float(psutil.virtual_memory().percent)
+
+        net_kbps = 0.0
+        global _last_net_bytes, _last_net_time
+        with _net_lock:
+            now = time.time()
+            net = psutil.net_io_counters()
+            current_bytes = int(net.bytes_sent + net.bytes_recv)
+            if _last_net_bytes is not None and _last_net_time is not None:
+                dt = now - _last_net_time
+                if dt > 0:
+                    db = current_bytes - _last_net_bytes
+                    if db >= 0:
+                        net_kbps = round((db / 1024.0) / dt, 1)
+            _last_net_bytes = current_bytes
+            _last_net_time = now
+
+        return {
+            "cpu_percent": cpu,
+            "memory_percent": mem,
+            "network_kbps": net_kbps,
+        }
+    except Exception:
+        return {"cpu_percent": None, "memory_percent": None, "network_kbps": None}
 
 
 class KaiState:
@@ -262,6 +303,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/state":
             return self._json(self._snapshot())
+        if path == "/api/system":
+            return self._json(get_system_stats())
         self._json({"error": "Not found"}, 404)
 
     # ---------- POST ----------
