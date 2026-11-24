@@ -24,10 +24,17 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import requests
 
 from memory import LongTermMemory
+from reminders import (
+    ReminderStore,
+    get_default_reminders_path,
+    next_routine_occurrence,
+    parse_reminder_time,
+)
 
 WORKSPACE_ROOT = Path("workspace").resolve()
 WEB_FETCH_MAX_CHARS = 8000
 MEMORY: Optional[LongTermMemory] = None
+REMINDER_STORE: Optional[ReminderStore] = None
 
 _OPS = {
     ast.Add: operator.add,
@@ -89,17 +96,29 @@ class ToolSchema:
 TOOLS_REGISTRY: Dict[str, ToolSchema] = {}
 
 
+def get_reminder_store() -> ReminderStore:
+    global REMINDER_STORE
+    if REMINDER_STORE is None:
+        REMINDER_STORE = ReminderStore(get_default_reminders_path(str(WORKSPACE_ROOT)))
+    return REMINDER_STORE
+
+
 def configure_tools(
     workspace_dir: str,
     web_fetch_max_chars: int = 8000,
     memory: Optional[LongTermMemory] = None,
     desktop_control: bool = False,
+    reminder_store: Optional[ReminderStore] = None,
 ) -> None:
-    global WORKSPACE_ROOT, WEB_FETCH_MAX_CHARS, MEMORY
+    global WORKSPACE_ROOT, WEB_FETCH_MAX_CHARS, MEMORY, REMINDER_STORE
     WORKSPACE_ROOT = Path(workspace_dir).resolve()
     WORKSPACE_ROOT.mkdir(parents=True, exist_ok=True)
     WEB_FETCH_MAX_CHARS = web_fetch_max_chars
     MEMORY = memory
+    if reminder_store is not None:
+        REMINDER_STORE = reminder_store
+    else:
+        REMINDER_STORE = ReminderStore(get_default_reminders_path(str(WORKSPACE_ROOT)))
     register_desktop_tools(desktop_control)
     if desktop_control:
         try:
@@ -528,6 +547,7 @@ DESKTOP_TOOL_NAMES = {
     "move_file",
     "list_folder",
     "delete_file",
+    "open_file",
     "take_screenshot",
     "run_command",
     "get_clipboard",
@@ -632,6 +652,19 @@ def _desktop_tool_schemas() -> Dict[str, ToolSchema]:
             },
             required=["file_path"],
         ),
+        "open_file": ToolSchema(
+            name="open_file",
+            description="Open an allowlisted file in the workspace (.txt, .md, .png, .pdf, .csv, .json) using the default system application.",
+            parameters={
+                "file_path": ToolParameter(
+                    name="file_path",
+                    type="string",
+                    description="Path relative to the allowed workspace",
+                    required=True,
+                )
+            },
+            required=["file_path"],
+        ),
         "take_screenshot": ToolSchema(
             name="take_screenshot",
             description="Capture a screenshot and save it inside the allowed workspace as a PNG.",
@@ -707,6 +740,12 @@ def execute_tool(
         cleaned = dict(arguments or {})
         if "timezone" in cleaned and "timezone_name" in tool.parameters and "timezone_name" not in cleaned:
             cleaned["timezone_name"] = cleaned.pop("timezone")
+        if "time_str" in cleaned and "time" in tool.parameters and "time" not in cleaned:
+            cleaned["time"] = cleaned.pop("time_str")
+        if "minutes" in cleaned and "in_minutes" in tool.parameters and "in_minutes" not in cleaned:
+            cleaned["in_minutes"] = cleaned.pop("minutes")
+        if "id" in cleaned and "reminder_id" in tool.parameters and "reminder_id" not in cleaned:
+            cleaned["reminder_id"] = cleaned.pop("id")
         for name, param in tool.parameters.items():
             if name not in cleaned and param.default is not None:
                 cleaned[name] = param.default
@@ -910,4 +949,168 @@ register_tool(ToolSchema(
     description="List facts stored in long-term memory",
     parameters={},
     func=recall_memory,
+))
+
+
+# ---------- Reminders and Routines Tools ----------
+
+def set_reminder(
+    message: str,
+    in_minutes: Optional[Union[int, float, str]] = None,
+    time: Optional[str] = None,
+    day: Optional[str] = None,
+    frequency: Optional[str] = None,
+) -> str:
+    """Set a reminder for a future time or a recurring routine."""
+    cleaned_msg = (message or "").strip()
+    if not cleaned_msg:
+        return "Error: Reminder message cannot be empty."
+
+    store = get_reminder_store()
+
+    # Recurring routine
+    freq = (frequency or "").strip().lower()
+    if freq in ("daily", "weekday"):
+        t_str = (time or "").strip()
+        if not t_str:
+            return "Error: A time (HH:MM) is required for recurring routines."
+        try:
+            routine = store.add_routine(title=cleaned_msg, time_str=t_str, frequency=freq)
+            next_due = next_routine_occurrence(t_str, freq)
+            rem = store.add_reminder(message=cleaned_msg, due=next_due, routine_id=routine.id)
+            return (
+                f"Routine '{cleaned_msg}' created ({freq} at {t_str}, ID: {routine.id}). "
+                f"Next reminder scheduled for {next_due.strftime('%Y-%m-%d %H:%M')} (ID: {rem.id})."
+            )
+        except Exception as exc:
+            return f"Error setting routine: {exc}"
+
+    # One-time reminder
+    try:
+        due = parse_reminder_time(in_minutes=in_minutes, time_str=time, day=day)
+    except Exception as exc:
+        return f"Error: {exc}"
+
+    rem = store.add_reminder(message=cleaned_msg, due=due)
+    return f"Reminder set for {due.strftime('%Y-%m-%d %H:%M')} (ID: {rem.id}): {cleaned_msg}"
+
+
+def list_reminders() -> str:
+    """List all upcoming reminders and active routines."""
+    store = get_reminder_store()
+    reminders = store.list_reminders(include_fired=False)
+    routines = store.list_routines()
+
+    if not reminders and not routines:
+        return "No upcoming reminders or routines."
+
+    parts = []
+    if reminders:
+        now_ts = datetime.now().timestamp()
+        parts.append("Upcoming Reminders:")
+        for r in reminders:
+            diff_sec = r.due_timestamp - now_ts
+            if diff_sec > 0:
+                mins = int(diff_sec // 60)
+                if mins < 60:
+                    time_left = f"in {mins} min"
+                elif mins < 1440:
+                    time_left = f"in {mins // 60}h {mins % 60}m"
+                else:
+                    time_left = f"in {mins // 1440}d"
+            else:
+                time_left = "due now"
+            routine_tag = f" [routine: {r.routine_id}]" if r.routine_id else ""
+            parts.append(f"- [{r.id}] {r.message} ({r.due_at[:16].replace('T', ' ')}, {time_left}){routine_tag}")
+
+    if routines:
+        if parts:
+            parts.append("")
+        parts.append("Recurring Routines:")
+        for ro in routines:
+            status = "enabled" if ro.enabled else "disabled"
+            parts.append(f"- [{ro.id}] {ro.title} ({ro.frequency} at {ro.time_str}) [{status}]")
+
+    return "\n".join(parts)
+
+
+def delete_reminder(reminder_id: str) -> str:
+    """Delete a reminder or routine by its ID."""
+    cleaned_id = (reminder_id or "").strip()
+    if not cleaned_id:
+        return "Error: reminder_id is required."
+
+    store = get_reminder_store()
+    if cleaned_id.startswith("rtn_"):
+        if store.delete_routine(cleaned_id):
+            return f"Routine {cleaned_id} and its scheduled reminders deleted."
+        return f"Routine {cleaned_id} not found."
+
+    if store.delete_reminder(cleaned_id):
+        return f"Reminder {cleaned_id} deleted."
+
+    if store.delete_routine(cleaned_id):
+        return f"Routine {cleaned_id} deleted."
+
+    return f"Reminder {cleaned_id} not found."
+
+
+register_tool(ToolSchema(
+    name="set_reminder",
+    description="Set a reminder for a future time (e.g. 'in 10 minutes', 'at 18:30', 'tomorrow at 9:00') or a recurring routine.",
+    parameters={
+        "message": ToolParameter(
+            name="message",
+            type="string",
+            description="What to remind the user about (e.g. 'drink water', 'call Kiran')",
+            required=True,
+        ),
+        "in_minutes": ToolParameter(
+            name="in_minutes",
+            type="integer",
+            description="Minutes from now until the reminder fires (e.g. 10 or 15)",
+        ),
+        "time": ToolParameter(
+            name="time",
+            type="string",
+            description="Local time of day in HH:MM format (e.g. '18:30', '09:00', '2:30pm')",
+        ),
+        "day": ToolParameter(
+            name="day",
+            type="string",
+            description="Day for the reminder: 'today' or 'tomorrow'",
+        ),
+        "frequency": ToolParameter(
+            name="frequency",
+            type="string",
+            description="Optional recurrence: 'daily' or 'weekday' for recurring routines. Omit for one-time reminders.",
+        ),
+    },
+    required=["message"],
+    returns="Confirmation of the scheduled reminder or routine",
+    func=set_reminder,
+))
+
+register_tool(ToolSchema(
+    name="list_reminders",
+    description="List all upcoming reminders and recurring routines",
+    parameters={},
+    returns="List of active reminders and routines with IDs and scheduled times",
+    func=list_reminders,
+))
+
+register_tool(ToolSchema(
+    name="delete_reminder",
+    description="Delete an upcoming reminder or recurring routine by its ID",
+    parameters={
+        "reminder_id": ToolParameter(
+            name="reminder_id",
+            type="string",
+            description="The ID of the reminder or routine to delete (e.g. 'rem_1a2b3c4d' or 'rtn_1a2b3c4d')",
+            required=True,
+        )
+    },
+    required=["reminder_id"],
+    returns="Confirmation of deletion",
+    func=delete_reminder,
 ))
