@@ -1,5 +1,7 @@
 import http.client
 import json
+import shutil
+import tempfile
 import threading
 import time
 import unittest
@@ -86,15 +88,22 @@ class FakeAssistant:
 
 class ServerCase(unittest.TestCase):
     def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
         self.assistant = FakeAssistant()
+        self.assistant.app_config.workspace_dir = self.temp_dir
         self.server = web_server.make_server(self.assistant, "127.0.0.1", 0)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
     def tearDown(self):
+        try:
+            self.server.state.stop_reminders()
+        except Exception:
+            pass
         self.server.shutdown()
         self.server.server_close()
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def request(self, method, path, body=None, headers=None, host=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
@@ -179,6 +188,101 @@ class WebServerTests(ServerCase):
         resp, data = self.request("GET", "/api/state")
         self.assertEqual(resp.status, 200)
         self.assertFalse(json.loads(data)["desktop_control"])
+
+    def test_api_notifications_endpoints(self):
+        # Initial: empty notifications
+        resp, data = self.request("GET", "/api/notifications")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"notifications": []})
+
+        # Add a notification to queue
+        self.server.state.notification_queue.push({
+            "id": "notif_1",
+            "text": "Reminder: Drink water",
+            "timestamp": 12345.0,
+        })
+        resp, data = self.request("GET", "/api/notifications")
+        self.assertEqual(resp.status, 200)
+        res = json.loads(data)
+        self.assertEqual(len(res["notifications"]), 1)
+        self.assertEqual(res["notifications"][0]["id"], "notif_1")
+
+        # Clear notifications
+        resp, _ = self.request("POST", "/api/notifications/clear", {})
+        self.assertEqual(resp.status, 200)
+        resp, data = self.request("GET", "/api/notifications")
+        self.assertEqual(json.loads(data), {"notifications": []})
+
+    def test_api_reminders_crud(self):
+        # Initial: no reminders
+        resp, data = self.request("GET", "/api/reminders")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"reminders": []})
+
+        # Create a reminder
+        payload = {"message": "Call Kiran", "in_minutes": 15}
+        resp, data = self.request("POST", "/api/reminders", payload)
+        self.assertEqual(resp.status, 200)
+        created = json.loads(data)
+        self.assertTrue(created.get("success"))
+        rem_id = created["reminder"]["id"]
+
+        # List reminders
+        resp, data = self.request("GET", "/api/reminders")
+        self.assertEqual(resp.status, 200)
+        reminders = json.loads(data)["reminders"]
+        self.assertEqual(len(reminders), 1)
+        self.assertEqual(reminders[0]["id"], rem_id)
+        self.assertEqual(reminders[0]["message"], "Call Kiran")
+
+        # Delete reminder via DELETE /api/reminders?id=...
+        resp, data = self.request("DELETE", f"/api/reminders?id={rem_id}")
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(json.loads(data).get("success"))
+
+        # Verify gone
+        resp, data = self.request("GET", "/api/reminders")
+        self.assertEqual(json.loads(data)["reminders"], [])
+
+        # Deleting non-existent returns 404
+        resp, _ = self.request("DELETE", f"/api/reminders?id={rem_id}")
+        self.assertEqual(resp.status, 404)
+
+    def test_api_routines_crud(self):
+        # Initial: no routines
+        resp, data = self.request("GET", "/api/routines")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"routines": []})
+
+        # Create a routine
+        payload = {"title": "Check job portals", "time": "09:00", "frequency": "weekday"}
+        resp, data = self.request("POST", "/api/routines", payload)
+        self.assertEqual(resp.status, 200)
+        created = json.loads(data)
+        self.assertTrue(created.get("success"))
+        rtn_id = created["routine"]["id"]
+
+        # List routines
+        resp, data = self.request("GET", "/api/routines")
+        self.assertEqual(resp.status, 200)
+        routines = json.loads(data)["routines"]
+        self.assertEqual(len(routines), 1)
+        self.assertEqual(routines[0]["id"], rtn_id)
+        self.assertTrue(routines[0]["enabled"])
+
+        # Toggle routine
+        resp, data = self.request("POST", "/api/routines", {"id": rtn_id, "action": "toggle"})
+        self.assertEqual(resp.status, 200)
+        self.assertFalse(json.loads(data)["routine"]["enabled"])
+
+        # Delete routine via DELETE /api/routines?id=...
+        resp, data = self.request("DELETE", f"/api/routines?id={rtn_id}")
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(json.loads(data).get("success"))
+
+        # Verify gone
+        resp, data = self.request("GET", "/api/routines")
+        self.assertEqual(json.loads(data)["routines"], [])
 
     def test_chat_streams_tokens_and_events(self):
         resp, data = self.request("POST", "/api/chat", {"message": "hi"})

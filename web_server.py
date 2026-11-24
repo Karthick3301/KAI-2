@@ -11,6 +11,7 @@ import argparse
 import json
 import threading
 import time
+import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -156,6 +157,23 @@ class KaiState:
         self.busy = threading.Lock()
         self.pending: Dict[str, Dict[str, Any]] = {}
         self.pending_lock = threading.Lock()
+
+        from reminders import NotificationQueue, ReminderScheduler, ReminderStore, get_default_reminders_path
+        import tools
+        workspace_dir = getattr(getattr(assistant, "app_config", None), "workspace_dir", "workspace")
+        self.reminder_store = ReminderStore(get_default_reminders_path(workspace_dir))
+        tools.REMINDER_STORE = self.reminder_store
+        self.notification_queue = NotificationQueue()
+        self.reminder_scheduler = ReminderScheduler(
+            store=self.reminder_store,
+            notifications=self.notification_queue,
+        )
+
+    def start_reminders(self) -> None:
+        self.reminder_scheduler.start()
+
+    def stop_reminders(self) -> None:
+        self.reminder_scheduler.stop()
 
     def start_chats(self, old_history_file: Optional[str] = None) -> None:
         """Pick the chat to open at startup (newest saved one, or a fresh one)."""
@@ -393,6 +411,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self._snapshot())
         if path == "/api/system":
             return self._json(get_system_stats())
+        if path == "/api/notifications":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            since_val = qs.get("since", [None])[0]
+            if since_val:
+                try:
+                    since_ts = float(since_val)
+                    return self._json({"notifications": self.state.notification_queue.get_since(since_ts)})
+                except ValueError:
+                    pass
+            return self._json({"notifications": self.state.notification_queue.get_all()})
+        if path == "/api/reminders":
+            rems = [r.to_dict() for r in self.state.reminder_store.list_reminders()]
+            return self._json({"reminders": rems})
+        if path == "/api/routines":
+            routs = [r.to_dict() for r in self.state.reminder_store.list_routines()]
+            return self._json({"routines": routs})
         self._json({"error": "Not found"}, 404)
 
     # ---------- POST ----------
@@ -455,6 +489,83 @@ class Handler(BaseHTTPRequestHandler):
             snap = self._snapshot()
             snap["message"] = result
             return self._json(snap)
+        if path == "/api/notifications/clear":
+            self.state.notification_queue.clear()
+            return self._json({"success": True})
+        if path == "/api/reminders":
+            if data.get("action") == "delete":
+                rem_id = str(data.get("id") or data.get("reminder_id") or "")
+                if self.state.reminder_store.delete_reminder(rem_id):
+                    return self._json({"success": True, "deleted": rem_id})
+                return self._json({"error": f"Reminder '{rem_id}' not found"}, 404)
+            msg = data.get("message")
+            if not msg:
+                return self._json({"error": "message is required"}, 400)
+            from reminders import parse_reminder_time
+            try:
+                due = parse_reminder_time(
+                    in_minutes=data.get("in_minutes"),
+                    time_str=data.get("time") or data.get("time_str"),
+                    day=data.get("day"),
+                )
+                rem = self.state.reminder_store.add_reminder(msg, due)
+                return self._json({"success": True, "reminder": rem.to_dict()})
+            except Exception as exc:
+                return self._json({"error": str(exc)}, 400)
+        if path == "/api/routines":
+            if data.get("action") == "delete":
+                rou_id = str(data.get("id") or "")
+                if self.state.reminder_store.delete_routine(rou_id):
+                    return self._json({"success": True, "deleted": rou_id})
+                return self._json({"error": f"Routine '{rou_id}' not found"}, 404)
+            if data.get("action") == "toggle" or ("enabled" in data and "id" in data):
+                rou_id = str(data.get("id") or "")
+                en = data.get("enabled")
+                rou = self.state.reminder_store.toggle_routine(rou_id, None if en is None else bool(en))
+                if not rou:
+                    return self._json({"error": f"Routine '{rou_id}' not found"}, 404)
+                if rou.enabled:
+                    self.state.reminder_scheduler.ensure_routine_reminders()
+                return self._json({"success": True, "routine": rou.to_dict()})
+            title = data.get("title") or data.get("message")
+            time_str = data.get("time_str") or data.get("time")
+            frequency = data.get("frequency", "daily")
+            if not title or not time_str:
+                return self._json({"error": "title and time are required"}, 400)
+            try:
+                rou = self.state.reminder_store.add_routine(title, time_str, frequency)
+                self.state.reminder_scheduler.ensure_routine_reminders()
+                return self._json({"success": True, "routine": rou.to_dict()})
+            except Exception as exc:
+                return self._json({"error": str(exc)}, 400)
+        self._json({"error": "Not found"}, 404)
+
+    # ---------- DELETE ----------
+    def do_DELETE(self) -> None:
+        if not self._allowed():
+            return self._reject()
+        path = self.path.split("?", 1)[0]
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        item_id = qs.get("id", [None])[0]
+        if not item_id:
+            body = self._read_json()
+            if body and isinstance(body, dict):
+                item_id = body.get("id") or body.get("reminder_id")
+
+        if path == "/api/reminders":
+            if not item_id:
+                return self._json({"error": "id parameter is required"}, 400)
+            if self.state.reminder_store.delete_reminder(str(item_id)):
+                return self._json({"success": True, "deleted": str(item_id)})
+            return self._json({"error": f"Reminder '{item_id}' not found"}, 404)
+
+        if path == "/api/routines":
+            if not item_id:
+                return self._json({"error": "id parameter is required"}, 400)
+            if self.state.reminder_store.delete_routine(str(item_id)):
+                return self._json({"success": True, "deleted": str(item_id)})
+            return self._json({"error": f"Routine '{item_id}' not found"}, 404)
+
         self._json({"error": "Not found"}, 404)
 
     def _docs(self, path: str, data: Dict[str, Any]) -> None:
@@ -718,6 +829,7 @@ def make_server(assistant: Any, host: str = "127.0.0.1", port: int = 8000, store
     server.daemon_threads = True
     server.state = KaiState(assistant, store)  # type: ignore[attr-defined]
     server.state.start_chats(old_history_file)  # type: ignore[attr-defined]
+    server.state.start_reminders()  # type: ignore[attr-defined]
     return server
 
 
