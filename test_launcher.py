@@ -1,0 +1,180 @@
+"""
+Unit tests for KAI launcher: port checking, server readiness, pywebview fallback,
+and command-line flag parsing.
+"""
+
+from __future__ import annotations
+
+import builtins
+import contextlib
+import io
+import json
+import socket
+import sys
+import unittest
+from unittest import mock
+
+import launcher
+from main import parse_arguments
+
+
+class TestPortHandling(unittest.TestCase):
+    def test_port_in_use_detection_with_live_socket(self):
+        """Test is_port_in_use accurately detects open and closed ports."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            s.listen(1)
+            port = s.getsockname()[1]
+
+            # While socket is listening, port should be in use
+            self.assertTrue(launcher.is_port_in_use(port, host="127.0.0.1"))
+
+        # Once closed, port should be free
+        self.assertFalse(launcher.is_port_in_use(port, host="127.0.0.1"))
+
+    def test_is_kai_server_true(self):
+        """Test is_kai_server returns True when endpoint returns KAI signature."""
+        fake_response = mock.MagicMock()
+        fake_response.status = 200
+        fake_response.headers = {"Server": "KAIWeb/1.0"}
+        fake_response.read.return_value = json.dumps({"chat_id": "test", "provider": "ollama"}).encode("utf-8")
+        fake_response.__enter__.return_value = fake_response
+
+        with mock.patch("urllib.request.urlopen", return_value=fake_response):
+            self.assertTrue(launcher.is_kai_server(8000))
+
+    def test_is_kai_server_false_on_connection_error(self):
+        """Test is_kai_server returns False when server is unreachable."""
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("Connection refused")):
+            self.assertFalse(launcher.is_kai_server(8000))
+
+    def test_is_kai_server_false_on_different_server(self):
+        """Test is_kai_server returns False when endpoint returns foreign payload."""
+        fake_response = mock.MagicMock()
+        fake_response.status = 200
+        fake_response.headers = {"Server": "Apache/2.4"}
+        fake_response.read.return_value = b"<html>Apache</html>"
+        fake_response.__enter__.return_value = fake_response
+
+        with mock.patch("urllib.request.urlopen", return_value=fake_response):
+            self.assertFalse(launcher.is_kai_server(8000))
+
+    def test_get_target_port_when_port_is_free(self):
+        """When default port is free, get_target_port returns (port, False)."""
+        with mock.patch("launcher.is_port_in_use", return_value=False):
+            port, already_running = launcher.get_target_port(8000)
+            self.assertEqual(port, 8000)
+            self.assertFalse(already_running)
+
+    def test_get_target_port_when_kai_is_already_running(self):
+        """When KAI is already running on the port, get_target_port reuses it."""
+        with mock.patch("launcher.is_port_in_use", return_value=True), \
+             mock.patch("launcher.is_kai_server", return_value=True):
+            port, already_running = launcher.get_target_port(8000)
+            self.assertEqual(port, 8000)
+            self.assertTrue(already_running)
+
+    def test_get_target_port_when_another_app_uses_port(self):
+        """When another app uses default port, pick the next available port and notify."""
+        def fake_is_port_in_use(p, host="127.0.0.1"):
+            # 8000 and 8001 are in use; 8002 is free
+            return p in (8000, 8001)
+
+        with mock.patch("launcher.is_port_in_use", side_effect=fake_is_port_in_use), \
+             mock.patch("launcher.is_kai_server", return_value=False):
+            with io.StringIO() as buf, contextlib.redirect_stdout(buf):
+                port, already_running = launcher.get_target_port(8000)
+                output = buf.getvalue()
+
+            self.assertEqual(port, 8002)
+            self.assertFalse(already_running)
+            self.assertIn("Port 8000 is in use by another application. Using port 8002 instead.", output)
+
+
+class TestServerReadyWait(unittest.TestCase):
+    def test_wait_for_server_success(self):
+        """Test wait_for_server returns True when server responds 200."""
+        fake_response = mock.MagicMock()
+        fake_response.status = 200
+        fake_response.__enter__.return_value = fake_response
+
+        with mock.patch("urllib.request.urlopen", return_value=fake_response):
+            self.assertTrue(launcher.wait_for_server("http://127.0.0.1:8000", timeout=1.0))
+
+    def test_wait_for_server_timeout(self):
+        """Test wait_for_server returns False when server does not respond within timeout."""
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("Timeout")):
+            self.assertFalse(launcher.wait_for_server("http://127.0.0.1:8000", timeout=0.1, poll_interval=0.02))
+
+
+class TestPywebviewFallback(unittest.TestCase):
+    @mock.patch("launcher.open_browser")
+    def test_fallback_to_browser_when_pywebview_missing(self, mock_browser):
+        """When pywebview is not installed, print install message and fall back to browser."""
+        orig_import = builtins.__import__
+
+        def mock_import(name, *args, **kwargs):
+            if name == "webview":
+                raise ImportError("No module named 'webview'")
+            return orig_import(name, *args, **kwargs)
+
+        with mock.patch("builtins.__import__", side_effect=mock_import):
+            with io.StringIO() as buf, contextlib.redirect_stdout(buf):
+                result = launcher.launch_window("http://127.0.0.1:8000")
+                output = buf.getvalue()
+
+        self.assertFalse(result)
+        mock_browser.assert_called_once_with("http://127.0.0.1:8000")
+        self.assertIn("pywebview is not installed", output)
+        self.assertIn("Install it with: pip install pywebview", output)
+        self.assertIn("Falling back to opening the default browser...", output)
+
+    @mock.patch("launcher.open_browser")
+    def test_native_window_opened_when_pywebview_installed(self, mock_browser):
+        """When pywebview is installed, open native window with correct settings."""
+        mock_webview = mock.MagicMock()
+        with mock.patch.dict("sys.modules", {"webview": mock_webview}):
+            result = launcher.launch_window("http://127.0.0.1:8000")
+
+        self.assertTrue(result)
+        mock_browser.assert_not_called()
+        mock_webview.create_window.assert_called_once_with(
+            title="KAI",
+            url="http://127.0.0.1:8000",
+            width=1100,
+            height=750,
+            min_size=(800, 600),
+        )
+        mock_webview.start.assert_called_once()
+
+
+class TestFlagParsing(unittest.TestCase):
+    def test_flag_parsing_modes(self):
+        """Test flag parsing chooses the right mode for --web, --window, no flag, and --cli."""
+        # No flag -> defaults to web
+        args_default = parse_arguments([])
+        self.assertEqual(launcher.get_launch_mode(args_default), "web")
+
+        # --web -> web
+        args_web = parse_arguments(["--web"])
+        self.assertEqual(launcher.get_launch_mode(args_web), "web")
+
+        # --window -> window
+        args_window = parse_arguments(["--window"])
+        self.assertEqual(launcher.get_launch_mode(args_window), "window")
+
+        # --cli -> cli
+        args_cli = parse_arguments(["--cli"])
+        self.assertEqual(launcher.get_launch_mode(args_cli), "cli")
+
+    def test_custom_port_and_flags(self):
+        """Test --port and common flags are properly parsed."""
+        args = parse_arguments(["--window", "--port", "9050", "--no-tools", "--clear"])
+        self.assertEqual(launcher.get_launch_mode(args), "window")
+        self.assertEqual(args.port, 9050)
+        self.assertTrue(args.no_tools)
+        self.assertTrue(args.clear)
+
+
+if __name__ == "__main__":
+    unittest.main()
