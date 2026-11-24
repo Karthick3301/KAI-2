@@ -12,7 +12,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from reminders import (
+    NotificationQueue,
     Reminder,
+    ReminderScheduler,
     ReminderStore,
     next_routine_occurrence,
     parse_reminder_time,
@@ -219,6 +221,101 @@ class StoragePersistenceTests(unittest.TestCase):
         # Only reminders.json should be present, no .tmp files lingering
         self.assertEqual(len(parent_files), 1)
         self.assertEqual(parent_files[0].name, "reminders.json")
+
+
+class SchedulerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.file_path = Path(self.temp_dir) / "data" / "reminders.json"
+        self.store = ReminderStore(self.file_path)
+        self.notif_queue = NotificationQueue()
+        self.received_notifications = []
+        self.scheduler = ReminderScheduler(
+            store=self.store,
+            notifications=self.notif_queue,
+            check_interval=0.1,
+            on_notify=lambda n: self.received_notifications.append(n),
+            enable_toast=False,  # disabled in tests
+        )
+
+    def tearDown(self):
+        self.scheduler.stop()
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def test_scheduler_fires_once_and_does_not_double_fire(self):
+        tz = timezone.utc
+        due_dt = datetime(2026, 11, 24, 14, 0, 0, tzinfo=tz)
+        rem = self.store.add_reminder("drink water", due_dt)
+
+        # Fake clock 1 minute before due time
+        clock_before = datetime(2026, 11, 24, 13, 59, 0, tzinfo=tz)
+        events = self.scheduler.check_pending(now=clock_before)
+        self.assertEqual(len(events), 0)
+        self.assertEqual(self.store.get_reminder(rem.id).status, "pending")
+        self.assertEqual(len(self.received_notifications), 0)
+
+        # Fake clock at or slightly past due time
+        clock_due = datetime(2026, 11, 24, 14, 0, 5, tzinfo=tz)
+        events = self.scheduler.check_pending(now=clock_due)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["reminder_id"], rem.id)
+        self.assertEqual(events[0]["status"], "fired")
+        self.assertEqual(events[0]["text"], "Reminder: drink water")
+        self.assertEqual(self.store.get_reminder(rem.id).status, "fired")
+        self.assertEqual(len(self.received_notifications), 1)
+
+        # Fake clock later (e.g. 5 minutes later) -> MUST NOT fire again
+        clock_later = datetime(2026, 11, 24, 14, 5, 0, tzinfo=tz)
+        events_later = self.scheduler.check_pending(now=clock_later)
+        self.assertEqual(len(events_later), 0)
+        self.assertEqual(len(self.received_notifications), 1)
+
+        # Reload store to verify persistence
+        new_store = ReminderStore(self.file_path)
+        self.assertEqual(new_store.get_reminder(rem.id).status, "fired")
+
+    def test_scheduler_marks_missed_on_startup(self):
+        tz = timezone.utc
+        # Reminder was due at 10:00:00
+        due_dt = datetime(2026, 11, 24, 10, 0, 0, tzinfo=tz)
+        rem = self.store.add_reminder("call doctor", due_dt)
+
+        # System starts up at 10:45:00 (45 minutes late)
+        clock_startup = datetime(2026, 11, 24, 10, 45, 0, tzinfo=tz)
+        missed = self.scheduler.check_missed_on_startup(now=clock_startup)
+
+        self.assertEqual(len(missed), 1)
+        self.assertEqual(missed[0]["reminder_id"], rem.id)
+        self.assertEqual(missed[0]["status"], "missed")
+        self.assertIn("missed by 45 min", missed[0]["text"])
+        self.assertEqual(self.store.get_reminder(rem.id).status, "missed")
+
+        # Second startup check doesn't double-notify
+        missed_again = self.scheduler.check_missed_on_startup(now=clock_startup)
+        self.assertEqual(len(missed_again), 0)
+
+    def test_scheduler_thread_start_and_stop_cleanly(self):
+        self.scheduler.start()
+        self.assertIsNotNone(self.scheduler._thread)
+        self.assertTrue(self.scheduler._thread.is_alive())
+
+        self.scheduler.stop(timeout=1.0)
+        self.assertIsNone(self.scheduler._thread)
+
+    def test_routine_auto_schedules_next_reminder(self):
+        tz = timezone.utc
+        # Thursday Nov 19 2026 at 08:00
+        ref_now = datetime(2026, 11, 19, 8, 0, 0, tzinfo=tz)
+        rtn = self.store.add_routine("Daily Standup", "09:30", "weekday")
+
+        # Running check_pending ensures standard routine reminder is created
+        self.scheduler.check_pending(now=ref_now)
+
+        reminders = self.store.list_reminders()
+        self.assertEqual(len(reminders), 1)
+        self.assertEqual(reminders[0].routine_id, rtn.id)
+        self.assertEqual(reminders[0].message, "Daily Standup")
+        self.assertEqual(reminders[0].due_at, datetime(2026, 11, 19, 9, 30, 0, tzinfo=tz).isoformat())
 
 
 if __name__ == "__main__":
