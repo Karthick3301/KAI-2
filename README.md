@@ -46,16 +46,20 @@ Giving a model tools is risky, so KAI has guard rails:
 - The website listens only on `127.0.0.1`, rejects requests from other websites, checks every chat id, and limits upload size.
 - Network errors and rate limits show a clear message instead of a crash.
 - The page never inserts model text as HTML, so a reply cannot run code in your browser.
+- Desktop control (Windows only) has its own safety guard rails (risk levels, confirmation prompts, workspace sandbox, and command allowlisting) detailed in [Desktop control](#desktop-control).
 
 ## Setup (Windows)
 
 ```powershell
-cd KAI
+git clone https://github.com/Karthick3301/KAI-2.git
+cd KAI-2
 python -m venv .venv
 .venv\Scripts\activate
 python -m pip install -r requirements.txt
 # optional voice mode only:
 # python -m pip install -r requirements-voice.txt
+# optional desktop window mode:
+# python -m pip install pywebview
 copy env.example .env
 ```
 
@@ -73,6 +77,7 @@ GEMINI_API_KEY=your-key-here
 
 # or Mistral
 MODEL_PROVIDER=mistral
+MODEL_NAME=mistral-small-latest
 MISTRAL_API_KEY=your-key-here
 ```
 
@@ -84,20 +89,42 @@ Tips for local models:
 
 ## Run
 
-Browser (opens at http://127.0.0.1:8000):
+### Browser mode (default)
+
+Opens KAI's web interface in your default browser at `http://127.0.0.1:8000`:
+
+```powershell
+python main.py
+# or explicitly:
+python main.py --web
+```
+
+### Desktop window mode
+
+Opens KAI in its own native desktop window:
+
+```powershell
+python main.py --window
+```
+
+> **Note:** Desktop window mode requires `pywebview` (`pip install pywebview`). If `pywebview` is not installed, KAI prints a message and automatically falls back to opening your browser instead of crashing.
+
+### Terminal (CLI) mode
+
+Run the interactive terminal CLI assistant:
+
+```powershell
+python main.py --cli
+python main.py --cli --clear      # fresh chat history
+python main.py --cli --no-tools
+python main.py --cli --voice
+```
+
+Direct server start (without auto-launching UI):
 
 ```powershell
 python web_server.py
 python web_server.py --port 9000
-```
-
-Terminal:
-
-```powershell
-python main.py
-python main.py --clear      # fresh chat history
-python main.py --no-tools
-python main.py --voice
 ```
 
 In the terminal, type `/help` for commands such as `/clear`, `/memory list`, `/persona` and `/tools`.
@@ -106,15 +133,20 @@ The terminal keeps its chat in `chat_history.jsonl`. The website keeps its chats
 
 ## Desktop control
 
-Desktop control allows KAI to interact with your Windows environment (open apps, open URLs, manage workspace files, take screenshots, run allowlisted commands, and access the clipboard).
+Desktop control (Windows only) allows KAI to interact with your environment (open apps, open URLs, manage workspace files, take screenshots, run allowlisted commands, and access the clipboard).
 
 It is **off by default** and must be explicitly enabled by setting `DESKTOP_CONTROL=on` in `.env`. When disabled, desktop tools are omitted from the model's schema and system prompt, and KAI is instructed never to claim desktop abilities.
 
 ### Risk levels
 Every desktop tool is registered with an explicit risk level:
 - **`safe`** (`open_url`, `open_app`, `list_folder`): Execute directly without a confirmation prompt.
-- **`confirm`** (`create_file`, `move_file`, `delete_file`, `take_screenshot`, `run_command`, `get_clipboard`, `set_clipboard`): Require explicit user approval before execution.
+- **`confirm`** (`create_file`, `move_file`, `delete_file`, `open_file`, `take_screenshot`, `run_command`, `get_clipboard`, `set_clipboard`): Require explicit user approval before execution.
 - **`blocked`**: Prohibited tools or actions that are refused immediately by security policy.
+
+### Application allowlist
+- `open_app` only launches applications from a fixed alias list and blocks terminal applications.
+- Allowed aliases: `notepad` (`notepad.exe`), `calc` / `calculator` (`calc.exe`), `paint` / `mspaint` (`mspaint.exe`), `explorer` / `file explorer` (`explorer.exe`), `chrome` / `google chrome` (`chrome.exe`), `edge` / `microsoft edge` (`msedge.exe`), `brave` / `brave browser` (`brave.exe`), and `firefox` / `mozilla firefox` (`firefox.exe`).
+- Blocked terminal applications: `cmd`, `powershell`, `pwsh`, `bash`, `wsl`, `wt`, and `command prompt`.
 
 ### Confirmation flow
 - **Terminal (CLI)**: When KAI calls a `confirm`-level tool, execution pauses and prompts `Allow? (y/n): `. The tool runs only if you explicitly type `y` or `yes`.
@@ -122,8 +154,9 @@ Every desktop tool is registered with an explicit risk level:
 - **Pre-validation hooks**: Argument validation (such as unknown application names or commands outside the allowlist) runs *before* prompting the user, so invalid requests are rejected immediately without unnecessary prompts.
 
 ### Workspace-only file rule
-- File tools (`create_file`, `move_file`, `list_folder`, `delete_file`) and screenshots (`take_screenshot`) can only touch files inside the `workspace/` folder.
+- File tools (`create_file`, `move_file`, `list_folder`, `delete_file`, `open_file`) and screenshots (`take_screenshot`) can only touch files inside the `workspace/` folder.
 - Relative paths attempting directory traversal (`..`) or absolute paths outside `workspace/` are strictly blocked.
+- `open_file` opens a workspace file in its default Windows application via `os.startfile`. Only an allowlist of extensions (`.txt`, `.md`, `.png`, `.pdf`, `.csv`, `.json`) is permitted; any other extension is refused before any confirmation prompt.
 - `delete_file` sends files to the Windows Recycle Bin (using the Windows Shell API) rather than permanently deleting them, and refuses to delete directories.
 
 ### Exact-match command allowlist
@@ -135,9 +168,9 @@ Every desktop tool is registered with an explicit risk level:
 ### Audit log
 All desktop actions—whether safe, confirmed, denied by user, blocked by policy, or failed—are recorded in `desktop_actions.log` with UTC timestamps, tool names, arguments, decisions, and output.
 
-### Known limitations and privacy
-- **Prompt injection**: Desktop tools can be triggered by content the model reads from the web (prompt injection), and confirm-risk tools protect against the dangerous cases.
-- **Provider privacy**: Results from `get_clipboard`, `run_command` and `list_folder` are sent to the configured AI provider, so don't enable them with sensitive clipboard contents.
+### Desktop control limits
+- **Prompt injection**: Safe tools (`open_url`, `open_app`, and `list_folder`) run without confirmation, so web content the model reads could trigger them. Confirm-risk tools protect against the dangerous cases (file modifications, command execution, screenshots, and clipboard changes).
+- **Provider privacy**: With Gemini or Mistral, tool results go to the cloud provider; with Ollama they stay local. Avoid `get_clipboard` with sensitive clipboard contents.
 
 ## Files
 
