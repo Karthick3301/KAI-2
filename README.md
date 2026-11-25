@@ -167,6 +167,27 @@ KAI supports one-time reminders and recurring daily/weekday routines using only 
   - **Windows Toast**: Attempts an optional non-blocking Windows desktop toast notification if supported.
 - **HTTP API**: `GET/POST/DELETE /api/reminders`, `GET/POST/DELETE /api/routines`, and `GET /api/notifications`.
 
+## Hands-Free Voice Mode (Local & Offline)
+
+KAI supports optional server-side hands-free voice conversation (`sounddevice` capture/playback, `openWakeWord` wake phrase, `faster-whisper` CPU int8 STT, and `Piper` offline TTS). Voice is **OFF by default** and never listens until enabled.
+
+- **Optional packages** (install only what you need):
+  ```powershell
+  pip install sounddevice faster-whisper piper-tts openwakeword onnxruntime
+  # Optional online TTS (sends text to Microsoft Edge):
+  pip install edge-tts
+  ```
+- **Models folder**: Models download on first use into `models/` (git-ignored) with size notices printed before downloading.
+- **Settings (`.env`)**:
+  - `VOICE_ENABLED=false`, `WAKE_MODEL=hey_jarvis` (or `keyword` fallback using Whisper, higher CPU), `WAKE_SENSITIVITY=0.5`
+  - `WHISPER_MODEL=base` (`tiny` | `base` | `small`), `WHISPER_LANGUAGE=en`
+  - `TTS_ENGINE=piper` (`piper` | `edge` | `legacy`), `TTS_VOICE=`, `MIC_DEVICE=`, `SPEAKER_DEVICE=`, `BARGE_IN=false`
+- **Controls & Safety**:
+  - **HUD (`/hud`)**: `VOICE: OFF/LIVE` toggle, `MIC` (single turn), `MUTE` (`F4`), `AUDIO` device dropdowns, and `STOP` (`Esc`). Fired reminders are spoken aloud when voice is on.
+  - **Classic UI (`/`)**: `Voice off/on` and `Mute` (`F4`) buttons in the header.
+  - **CLI (`--cli`)**: `/voice on`, `/voice off`, `/mute` (or `/voice mute`).
+  - **Confirm-risk tools**: Voice commands go through the exact same tool safety checks and **never** accept spoken confirmation; typed or UI button approval is always required.
+
 ## Desktop control
 
 Desktop control (Windows only) allows KAI to interact with your environment (open apps, open URLs, manage workspace files, take screenshots, run allowlisted commands, and access the clipboard).

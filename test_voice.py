@@ -419,6 +419,32 @@ class WakeWordAndPipelineTests(unittest.TestCase):
         self.assertEqual(ran_tool, ["executed"])
         self.assertEqual(reply2, "Command executed.")
 
+    def test_speak_text_for_reminders_pauses_wake_word_and_respects_mute(self):
+        states = []
+        sm = VoiceStateMachine(barge_in=False, on_change=states.append)
+        wake = FakeWakeWordDetector()
+        tts = FakeTTSEngine()
+        player = FakeAudioPlayer()
+        pipe = VoicePipeline(
+            assistant=object(),
+            wake_detector=wake,
+            recorder=FakeAudioRecorder(),
+            stt=FakeSTTEngine(),
+            tts=tts,
+            player=player,
+            state_machine=sm,
+        )
+        pipe.speak_text("Reminder: drink water")
+        self.assertEqual(tts.spoken_texts, ["Reminder: drink water"])
+        self.assertEqual(len(player.played), 1)
+        self.assertEqual(states, [VoiceState.SPEAKING, VoiceState.IDLE])
+        self.assertEqual(wake.reset_count, 1)
+
+        # When muted, speak_text does not speak
+        pipe.mute()
+        pipe.speak_text("Reminder: ignored while muted")
+        self.assertEqual(len(tts.spoken_texts), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

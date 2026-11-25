@@ -167,10 +167,27 @@ class KaiState:
         self.reminder_scheduler = ReminderScheduler(
             store=self.reminder_store,
             notifications=self.notification_queue,
+            on_notify=self._on_reminder_notify,
         )
         self._voice_lock = threading.Lock()
         self.voice_enabled = bool(getattr(getattr(assistant, "app_config", None), "voice_enabled", False))
         self.voice_pipeline: Optional[Any] = None
+
+    def _on_reminder_notify(self, event: Dict[str, Any]) -> None:
+        """Speak fired/missed reminders when server voice is enabled and unmuted."""
+        text = str(event.get("text") or "").strip()
+        if not text or not self.voice_enabled:
+            return
+        with self._voice_lock:
+            pipe = self.voice_pipeline
+        if pipe is None or pipe.state_machine.muted:
+            return
+        threading.Thread(
+            target=pipe.speak_text,
+            args=(text,),
+            daemon=True,
+            name="kai-reminder-tts",
+        ).start()
 
     def _ensure_voice_pipeline(self) -> Any:
         with self._voice_lock:
