@@ -869,6 +869,49 @@ body::after {
   box-shadow: 0 0 12px var(--accent-cyan);
 }
 
+#muteBtn.active {
+  border-color: var(--accent-danger);
+  background: rgba(255, 51, 102, 0.25);
+  color: var(--accent-danger);
+  box-shadow: 0 0 10px rgba(255, 51, 102, 0.35);
+}
+
+.audio-device-drawer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(4, 12, 22, 0.85);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.audio-device-drawer[hidden] {
+  display: none;
+}
+
+.device-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-dim);
+  letter-spacing: 0.8px;
+}
+
+.device-select {
+  flex: 1;
+  min-width: 0;
+  background: rgba(10, 22, 36, 0.9);
+  color: var(--text-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  padding: 3px 5px;
+  font-family: inherit;
+  font-size: 10px;
+}
+
 .hud-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;

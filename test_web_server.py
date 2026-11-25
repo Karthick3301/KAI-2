@@ -292,6 +292,47 @@ class WebServerTests(ServerCase):
         resp, data = self.request("GET", "/api/routines")
         self.assertEqual(json.loads(data)["routines"], [])
 
+    def test_api_voice_state_devices_and_mute(self):
+        from unittest import mock
+        # Initial state: voice off, idle, not muted
+        resp, data = self.request("GET", "/api/voice/state")
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertFalse(st["enabled"])
+        self.assertEqual(st["state"], "idle")
+        self.assertFalse(st["muted"])
+
+        # Devices endpoint
+        with mock.patch("voice.audio.list_audio_devices", return_value={
+            "inputs": [{"index": 0, "name": "Built-in Mic", "default": True}],
+            "outputs": [{"index": 1, "name": "Speakers", "default": True}],
+        }):
+            resp, data = self.request("GET", "/api/voice/devices")
+            self.assertEqual(resp.status, 200)
+            devs = json.loads(data)
+            self.assertEqual(devs["inputs"][0]["name"], "Built-in Mic")
+            self.assertEqual(devs["outputs"][0]["name"], "Speakers")
+
+        # Mute and unmute via POST /api/voice
+        resp, data = self.request("POST", "/api/voice", {"action": "mute"})
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertTrue(st["muted"])
+        self.assertEqual(st["state"], "muted")
+
+        resp, data = self.request("POST", "/api/voice", {"action": "unmute"})
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertFalse(st["muted"])
+        self.assertEqual(st["state"], "idle")
+
+        # Set devices
+        resp, data = self.request("POST", "/api/voice", {"action": "set_devices", "mic_device": "0", "speaker_device": "1"})
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertEqual(st["mic_device"], "0")
+        self.assertEqual(st["speaker_device"], "1")
+
     def test_chat_streams_tokens_and_events(self):
         resp, data = self.request("POST", "/api/chat", {"message": "hi"})
         evs = self.events(data)

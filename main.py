@@ -179,8 +179,24 @@ def handle_command(command: str, assistant: Assistant, args: argparse.Namespace)
         print_color(f"\nTools are now {status}", "GREEN")
         return True
 
+    if head == "mute":
+        VOICE_MODE = False
+        print_color("\nVoice muted (listening stopped).", "YELLOW")
+        return True
+
     if head == "voice":
         action = rest.lower()
+        if action in ("mute", "unmute"):
+            if action == "mute":
+                VOICE_MODE = False
+                print_color("\nVoice muted.", "YELLOW")
+            else:
+                if not VOICE_AVAILABLE:
+                    print_color("\nVoice is unavailable.", "RED")
+                else:
+                    VOICE_MODE = True
+                    print_color("\nVoice unmuted.", "GREEN")
+            return True
         if not VOICE_AVAILABLE:
             print_color("\nVoice is unavailable. Install SpeechRecognition and pyttsx3.", "RED")
             return True

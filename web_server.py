@@ -168,12 +168,160 @@ class KaiState:
             store=self.reminder_store,
             notifications=self.notification_queue,
         )
+        self._voice_lock = threading.Lock()
+        self.voice_enabled = bool(getattr(getattr(assistant, "app_config", None), "voice_enabled", False))
+        self.voice_pipeline: Optional[Any] = None
+
+    def _ensure_voice_pipeline(self) -> Any:
+        with self._voice_lock:
+            if self.voice_pipeline is not None:
+                return self.voice_pipeline
+            from voice.audio import EnergyVAD, SoundDeviceRecorder
+            from voice.pipeline import VoicePipeline
+            from voice.state import VoiceStateMachine
+            from voice.stt import FasterWhisperSTT
+            from voice.tts import SoundDevicePlayer, create_tts_engine
+            from voice.wake import create_wake_detector
+
+            cfg = getattr(self.assistant, "app_config", None)
+            wake_model = getattr(cfg, "wake_model", "hey_jarvis")
+            wake_sens = float(getattr(cfg, "wake_sensitivity", 0.5))
+            whisper_model = getattr(cfg, "whisper_model", "base")
+            whisper_lang = getattr(cfg, "whisper_language", "en")
+            tts_engine_name = getattr(cfg, "tts_engine", "piper")
+            tts_voice = getattr(cfg, "tts_voice", "")
+            mic_dev = getattr(cfg, "mic_device", "")
+            spk_dev = getattr(cfg, "speaker_device", "")
+            barge_in = bool(getattr(cfg, "barge_in", False))
+
+            stt = FasterWhisperSTT(model_size=whisper_model, language=whisper_lang)
+            wake = create_wake_detector(wake_model, sensitivity=wake_sens, stt_engine=stt)
+            recorder = SoundDeviceRecorder(device=mic_dev, vad=EnergyVAD())
+            tts = create_tts_engine(tts_engine_name, voice=tts_voice)
+            player = SoundDevicePlayer(device=spk_dev)
+            sm = VoiceStateMachine(barge_in=barge_in)
+
+            def _on_transcript(role: str, text: str) -> None:
+                import secrets
+                import time as _time
+                self.notification_queue.push({
+                    "id": f"vtr_{secrets.token_hex(4)}",
+                    "type": "voice_transcript",
+                    "role": role,
+                    "text": text,
+                    "timestamp": _time.time(),
+                })
+
+            self.voice_pipeline = VoicePipeline(
+                assistant=self.assistant,
+                wake_detector=wake,
+                recorder=recorder,
+                stt=stt,
+                tts=tts,
+                player=player,
+                state_machine=sm,
+                language=whisper_lang,
+                mic_device=mic_dev,
+                on_transcript=_on_transcript,
+            )
+            return self.voice_pipeline
+
+    def get_voice_state(self) -> Dict[str, Any]:
+        cfg = getattr(self.assistant, "app_config", None)
+        with self._voice_lock:
+            pipe = self.voice_pipeline
+            if not self.voice_enabled or pipe is None:
+                state_val = "muted" if (pipe is not None and pipe.state_machine.muted) else "idle"
+                muted_val = bool(pipe is not None and pipe.state_machine.muted)
+            else:
+                state_val = pipe.state.value
+                muted_val = pipe.state_machine.muted
+            return {
+                "enabled": bool(self.voice_enabled),
+                "state": state_val,
+                "muted": muted_val,
+                "barge_in": bool(getattr(cfg, "barge_in", False)),
+                "mic_device": str(getattr(cfg, "mic_device", "")),
+                "speaker_device": str(getattr(cfg, "speaker_device", "")),
+                "tts_engine": str(getattr(cfg, "tts_engine", "piper")),
+                "wake_model": str(getattr(cfg, "wake_model", "hey_jarvis")),
+            }
+
+    def control_voice(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        action = str(data.get("action") or "").strip().lower()
+        cfg = getattr(self.assistant, "app_config", None)
+
+        if action == "set_devices":
+            if cfg is not None:
+                if "mic_device" in data:
+                    cfg.mic_device = str(data.get("mic_device") or "").strip()
+                if "speaker_device" in data:
+                    cfg.speaker_device = str(data.get("speaker_device") or "").strip()
+            with self._voice_lock:
+                if self.voice_pipeline is not None:
+                    was_running = self.voice_enabled
+                    self.voice_pipeline.stop()
+                    self.voice_pipeline = None
+                    if was_running:
+                        pipe = self._ensure_voice_pipeline()
+                        pipe.start()
+            return self.get_voice_state()
+
+        if action in ("enable", "disable", "toggle"):
+            target = (not self.voice_enabled) if action == "toggle" else (action == "enable")
+            if target:
+                self.voice_enabled = True
+                if cfg is not None:
+                    cfg.voice_enabled = True
+                pipe = self._ensure_voice_pipeline()
+                pipe.unmute()
+                pipe.start()
+            else:
+                self.voice_enabled = False
+                if cfg is not None:
+                    cfg.voice_enabled = False
+                with self._voice_lock:
+                    if self.voice_pipeline is not None:
+                        self.voice_pipeline.stop()
+            return self.get_voice_state()
+
+        if action in ("mute", "unmute", "toggle_mute"):
+            pipe = self._ensure_voice_pipeline()
+            if action == "mute" or (action == "toggle_mute" and not pipe.state_machine.muted):
+                pipe.mute()
+            else:
+                pipe.unmute()
+            return self.get_voice_state()
+
+        if action == "stop":
+            with self._voice_lock:
+                if self.voice_pipeline is not None:
+                    self.voice_pipeline.stop_speaking()
+            return self.get_voice_state()
+
+        if action == "listen_once":
+            if not self.voice_enabled:
+                self.voice_enabled = True
+                if cfg is not None:
+                    cfg.voice_enabled = True
+            pipe = self._ensure_voice_pipeline()
+            pipe.unmute()
+            if pipe.state_machine.can_listen():
+                threading.Thread(target=pipe.run_turn, daemon=True, name="kai-voice-once").start()
+            return self.get_voice_state()
+
+        return self.get_voice_state()
 
     def start_reminders(self) -> None:
         self.reminder_scheduler.start()
+        if self.voice_enabled:
+            self._ensure_voice_pipeline().start()
 
     def stop_reminders(self) -> None:
         self.reminder_scheduler.stop()
+        with self._voice_lock:
+            if self.voice_pipeline is not None:
+                self.voice_pipeline.stop()
 
     def start_chats(self, old_history_file: Optional[str] = None) -> None:
         """Pick the chat to open at startup (newest saved one, or a fresh one)."""
@@ -427,6 +575,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/routines":
             routs = [r.to_dict() for r in self.state.reminder_store.list_routines()]
             return self._json({"routines": routs})
+        if path == "/api/voice/state":
+            return self._json(self.state.get_voice_state())
+        if path == "/api/voice/devices":
+            from voice.audio import list_audio_devices
+            return self._json(list_audio_devices())
         self._json({"error": "Not found"}, 404)
 
     # ---------- POST ----------
@@ -492,6 +645,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/notifications/clear":
             self.state.notification_queue.clear()
             return self._json({"success": True})
+        if path == "/api/voice":
+            return self._json(self.state.control_voice(data))
         if path == "/api/reminders":
             if data.get("action") == "delete":
                 rem_id = str(data.get("id") or data.get("reminder_id") or "")

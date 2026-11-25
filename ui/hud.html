@@ -154,13 +154,25 @@
 
       <!-- Command Bar -->
       <footer class="hud-command">
+        <div id="audioDeviceDrawer" class="audio-device-drawer" hidden>
+          <label class="device-field">
+            <span>MIC</span>
+            <select id="micDeviceSelect" class="device-select" aria-label="Microphone device"></select>
+          </label>
+          <label class="device-field">
+            <span>SPK</span>
+            <select id="speakerDeviceSelect" class="device-select" aria-label="Speaker device"></select>
+          </label>
+        </div>
         <div class="input-row">
           <textarea id="cmdInput" class="cmd-input" placeholder="Enter transmission or command..." rows="1" aria-label="Command message input"></textarea>
         </div>
         <div class="cmd-actions">
-          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Text-to-Speech Output" aria-pressed="false">VOICE: OFF</button>
-          <button id="micBtn" type="button" class="hud-btn" title="Hold or Click to Speak" aria-pressed="false">MIC</button>
-          <button id="stopBtn" type="button" class="hud-btn danger" title="Abort Active Transmission" disabled>STOP</button>
+          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Server Hands-Free Voice" aria-pressed="false">VOICE: OFF</button>
+          <button id="micBtn" type="button" class="hud-btn" title="Listen Once via Server Mic" aria-pressed="false">MIC</button>
+          <button id="muteBtn" type="button" class="hud-btn" title="Mute / Unmute Mic (F4)" aria-pressed="false">MUTE</button>
+          <button id="audioCfgBtn" type="button" class="hud-btn" title="Select Audio Devices" aria-expanded="false">AUDIO</button>
+          <button id="stopBtn" type="button" class="hud-btn danger" title="Stop Transmission / Playback (Esc)" disabled>STOP</button>
           <button id="sendBtn" type="button" class="hud-btn primary" title="Transmit Message">TRANSMIT ↵</button>
         </div>
       </footer>
