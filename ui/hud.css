@@ -814,9 +814,16 @@ body::after {
 
 .cmd-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+.cmd-actions .hud-btn {
+  padding: 5px 9px;
+  font-size: 10px;
+  letter-spacing: 0.7px;
 }
 
 .hud-btn {
@@ -878,8 +885,8 @@ body::after {
 
 .audio-device-drawer {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: 1fr;
+  gap: 6px;
   padding: 6px 8px;
   background: rgba(4, 12, 22, 0.85);
   border: 1px solid var(--border-subtle);
@@ -893,11 +900,17 @@ body::after {
 .device-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
   font-size: 9px;
   font-weight: 700;
   color: var(--text-dim);
   letter-spacing: 0.8px;
+}
+
+.device-field > span {
+  width: 26px;
+  flex-shrink: 0;
 }
 
 .device-select {
