@@ -333,6 +333,21 @@ class WebServerTests(ServerCase):
         self.assertEqual(st["mic_device"], "0")
         self.assertEqual(st["speaker_device"], "1")
 
+        # Extended system stats
+        resp, data = self.request("GET", "/api/system?extended=1")
+        self.assertEqual(resp.status, 200)
+        ext = json.loads(data)
+        self.assertIn("uptime_seconds", ext)
+        self.assertIn("platform", ext)
+        self.assertIn("gpu_percent", ext)
+        self.assertIn("temp_c", ext)
+
+        # Voice settings update
+        resp, data = self.request("POST", "/api/voice", {"action": "set_settings", "tts_engine": "legacy", "tts_voice": "Kore"})
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertEqual(st["tts_engine"], "legacy")
+
     def test_chat_streams_tokens_and_events(self):
         resp, data = self.request("POST", "/api/chat", {"message": "hi"})
         evs = self.events(data)

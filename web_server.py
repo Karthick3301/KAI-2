@@ -60,6 +60,7 @@ def _host_only(value: str) -> str:
     return value.split(":")[0]
 
 
+_SERVER_START_TIME = time.time()
 _net_lock = threading.Lock()
 _last_net_bytes: Optional[int] = None
 _last_net_time: Optional[float] = None
@@ -145,6 +146,32 @@ def get_system_stats() -> Dict[str, Optional[float]]:
         }
     except Exception:
         return {"cpu_percent": None, "memory_percent": None, "network_kbps": None}
+
+
+def get_extended_system_stats() -> Dict[str, Any]:
+    """Return base stats plus optional GPU, temperature, uptime, process count, and platform."""
+    import platform as _platform
+
+    stats: Dict[str, Any] = dict(get_system_stats())
+    stats["uptime_seconds"] = int(max(0, time.time() - _SERVER_START_TIME))
+    stats["platform"] = _platform.system().upper() or "UNKNOWN"
+    stats["gpu_percent"] = None
+    stats["temp_c"] = None
+    stats["process_count"] = None
+
+    try:
+        import psutil
+        stats["process_count"] = len(psutil.pids())
+        if hasattr(psutil, "sensors_temperatures"):
+            temps = psutil.sensors_temperatures() or {}
+            for entries in temps.values():
+                if entries and getattr(entries[0], "current", None) is not None:
+                    stats["temp_c"] = round(float(entries[0].current), 1)
+                    break
+    except Exception:
+        pass
+
+    return stats
 
 
 class KaiState:
@@ -282,6 +309,23 @@ class KaiState:
                     if was_running:
                         pipe = self._ensure_voice_pipeline()
                         pipe.start()
+            return self.get_voice_state()
+
+        if action == "set_settings":
+            if cfg is not None:
+                if "tts_engine" in data and str(data["tts_engine"]).strip().lower() in ("piper", "edge", "legacy"):
+                    cfg.tts_engine = str(data["tts_engine"]).strip().lower()
+                if "tts_voice" in data:
+                    cfg.tts_voice = str(data["tts_voice"] or "").strip()
+                if "wake_model" in data and str(data["wake_model"]).strip():
+                    cfg.wake_model = str(data["wake_model"]).strip()
+            with self._voice_lock:
+                if self.voice_pipeline is not None:
+                    was_running = self.voice_enabled
+                    self.voice_pipeline.stop()
+                    self.voice_pipeline = None
+                    if was_running:
+                        self._ensure_voice_pipeline().start()
             return self.get_voice_state()
 
         if action in ("enable", "disable", "toggle"):
@@ -575,6 +619,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             return self._json(self._snapshot())
         if path == "/api/system":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if qs.get("extended", ["0"])[0] in ("1", "true", "yes"):
+                return self._json(get_extended_system_stats())
             return self._json(get_system_stats())
         if path == "/api/notifications":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -664,6 +711,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"success": True})
         if path == "/api/voice":
             return self._json(self.state.control_voice(data))
+        if path == "/api/shortcut":
+            return self._create_shortcut()
         if path == "/api/reminders":
             if data.get("action") == "delete":
                 rem_id = str(data.get("id") or data.get("reminder_id") or "")
@@ -739,6 +788,41 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": f"Routine '{item_id}' not found"}, 404)
 
         self._json({"error": "Not found"}, 404)
+
+    def _create_shortcut(self) -> None:
+        import os
+        import subprocess
+        import sys
+
+        if os.name != "nt":
+            return self._json({"error": "Desktop shortcuts are supported on Windows only."}, 400)
+        try:
+            root = Path(__file__).resolve().parent
+            py_exe = Path(sys.executable)
+            pyw_exe = py_exe.with_name("pythonw.exe")
+            target = str(pyw_exe if pyw_exe.exists() else py_exe)
+            ps = (
+                "$ws = New-Object -ComObject WScript.Shell; "
+                "$desk = [Environment]::GetFolderPath('Desktop'); "
+                "$sc = $ws.CreateShortcut((Join-Path $desk 'KAI.lnk')); "
+                f"$sc.TargetPath = '{target}'; "
+                f"$sc.Arguments = '\"{root / 'main.py'}\" --window --ui hud'; "
+                f"$sc.WorkingDirectory = '{root}'; "
+                "$sc.Description = 'KAI Tactical HUD'; "
+                "$sc.Save()"
+            )
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if res.returncode != 0:
+                return self._json({"error": (res.stderr or "Failed to create shortcut").strip()}, 500)
+            return self._json({"success": True, "message": "Desktop shortcut 'KAI.lnk' created."})
+        except Exception as exc:
+            return self._json({"error": str(exc)}, 500)
 
     def _docs(self, path: str, data: Dict[str, Any]) -> None:
         from documents import ChatDocuments, DocumentError, decode_upload, extract_text, safe_name
