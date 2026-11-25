@@ -317,6 +317,26 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(reminders[0].message, "Daily Standup")
         self.assertEqual(reminders[0].due_at, datetime(2026, 11, 19, 9, 30, 0, tzinfo=tz).isoformat())
 
+    def test_cli_scheduler_delivery(self):
+        import io
+        from contextlib import redirect_stdout
+        import main
+        import tools
+
+        tools.REMINDER_STORE = self.store
+        tz = timezone.utc
+        past_due = datetime.now(tz) - timedelta(minutes=5)
+        self.store.add_reminder("CLI test alert", past_due)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            sched = main.start_cli_scheduler()
+            sched.stop(timeout=1.0)
+
+        out = buf.getvalue()
+        self.assertIn("CLI test alert", out)
+        self.assertIn("Missed reminder", out)
+
 
 if __name__ == "__main__":
     unittest.main()

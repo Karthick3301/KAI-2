@@ -315,6 +315,25 @@ def parse_arguments(argv: Optional[list[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def start_cli_scheduler(on_notify=None):
+    """Start background reminder scheduler for CLI mode."""
+    from reminders import ReminderScheduler
+    from tools import get_reminder_store
+
+    def _default_notify(event):
+        text = event.get("text", "")
+        if text:
+            print_color(f"\n[{text}]", "YELLOW")
+
+    scheduler = ReminderScheduler(
+        store=get_reminder_store(),
+        check_interval=2.0,
+        on_notify=on_notify or _default_notify,
+    )
+    scheduler.start()
+    return scheduler
+
+
 def run_cli(args: argparse.Namespace) -> None:
     global VOICE_MODE
     try:
@@ -357,29 +376,33 @@ def run_cli(args: argparse.Namespace) -> None:
                 "DIM",
             )
 
-        while True:
-            try:
-                print_color(f"\n{Colors.GREEN}You:{Colors.RESET} ", end="")
-                user_input = get_user_input(
-                    wake_enabled=assistant.app_config.voice_wake_enabled,
-                    wake_word=assistant.app_config.voice_wake_word,
-                    stt_mode=getattr(assistant.app_config, "voice_stt_mode", "auto"),
-                )
-                if not user_input.strip():
-                    continue
-                if user_input.startswith("/"):
-                    command = user_input[1:].strip()
-                    if not handle_command(command, assistant, args):
-                        break
-                    continue
+        cli_scheduler = start_cli_scheduler()
+        try:
+            while True:
+                try:
+                    print_color(f"\n{Colors.GREEN}You:{Colors.RESET} ", end="")
+                    user_input = get_user_input(
+                        wake_enabled=assistant.app_config.voice_wake_enabled,
+                        wake_word=assistant.app_config.voice_wake_word,
+                        stt_mode=getattr(assistant.app_config, "voice_stt_mode", "auto"),
+                    )
+                    if not user_input.strip():
+                        continue
+                    if user_input.startswith("/"):
+                        command = user_input[1:].strip()
+                        if not handle_command(command, assistant, args):
+                            break
+                        continue
 
-                stream_response(assistant, user_message=user_input)
-            except Exception as exc:
-                print_color(f"\nError: {exc}", "RED")
-                if args.debug or assistant.app_config.debug_mode:
-                    import traceback
-                    traceback.print_exc()
-                continue
+                    stream_response(assistant, user_message=user_input)
+                except Exception as exc:
+                    print_color(f"\nError: {exc}", "RED")
+                    if args.debug or assistant.app_config.debug_mode:
+                        import traceback
+                        traceback.print_exc()
+                    continue
+        finally:
+            cli_scheduler.stop()
 
         print_color("\nGoodbye!", "CYAN")
     except Exception as exc:

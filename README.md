@@ -149,6 +149,24 @@ In the terminal, type `/help` for commands such as `/clear`, `/memory list`, `/p
 
 The terminal keeps its chat in `chat_history.jsonl`. The website keeps its chats in a `chats/` folder. The first time you open the website, your old terminal history is copied in as a chat.
 
+## Reminders & Routines
+
+KAI supports one-time reminders and recurring daily/weekday routines using only the Python standard library (zero external dependencies):
+
+- **Natural-language creation** (supported on Mistral, Gemini, and Ollama via `set_reminder`, `list_reminders`, `delete_reminder`):
+  - *"Remind me in 10 minutes to drink water"*
+  - *"Remind me at 18:30 to call Kiran"*
+  - *"Remind me tomorrow at 9:00 about the interview"*
+  - *"Every weekday at 09:00, remind me to check job portals"*
+- **Atomic persistence**: Stored in `workspace/data/reminders.json` using safe temporary-file atomic replacement so reminders survive restarts.
+- **Missed reminders**: If KAI was closed when a reminder was due, it is flagged on startup as `"Missed reminder (missed by N min): ..."`.
+- **Delivery across all modes**:
+  - **HUD (`/hud`)**: Displays upcoming reminders (with time-left & delete button) and routines (with ON/OFF toggle) in the `TASKS // ROUTINES` panel, pushes due alerts to the Communications Log, and plays a synthesized audio chime.
+  - **Classic UI (`/`)**: Pushes fired and missed reminders directly into the chat stream.
+  - **CLI (`--cli`)**: Prints a clear notification line to the terminal when due.
+  - **Windows Toast**: Attempts an optional non-blocking Windows desktop toast notification if supported.
+- **HTTP API**: `GET/POST/DELETE /api/reminders`, `GET/POST/DELETE /api/routines`, and `GET /api/notifications`.
+
 ## Desktop control
 
 Desktop control (Windows only) allows KAI to interact with your environment (open apps, open URLs, manage workspace files, take screenshots, run allowlisted commands, and access the clipboard).
