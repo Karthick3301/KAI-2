@@ -26,7 +26,9 @@ from voice.legacy import (
     get_voice_input,
     speak_response,
 )
+from voice.pipeline import VoicePipeline
 from voice.state import VoiceState, VoiceStateMachine
+from voice.wake import KeywordWakeWordDetector, OpenWakeWordDetector, create_wake_detector
 
 __all__ = [
     "AudioPlayer",

@@ -30,6 +30,8 @@ from voice.tts import (
     clean_text_for_speech,
     create_tts_engine,
 )
+from voice.pipeline import VoicePipeline
+from voice.wake import KeywordWakeWordDetector, OpenWakeWordDetector, create_wake_detector
 
 
 def make_config(**env):
@@ -303,6 +305,119 @@ class TTSTests(unittest.TestCase):
         with mock.patch("voice.legacy.speak_response") as mock_speak:
             tts.speak("Hello **world** 🚀")
         mock_speak.assert_called_once_with("Hello world")
+
+
+class WakeWordAndPipelineTests(unittest.TestCase):
+    def test_missing_openwakeword_prints_clear_message_without_crashing(self):
+        import io
+        from contextlib import redirect_stdout
+        import voice.wake as wake_mod
+
+        wake_mod._MISSING_OWW_WARNED = False
+        det = OpenWakeWordDetector(model_name="hey_jarvis", sensitivity=0.5)
+        buf = io.StringIO()
+        with mock.patch.dict("sys.modules", {"openwakeword": None, "onnxruntime": None}), redirect_stdout(buf):
+            hit = det.detect(np.zeros(1280, dtype=np.int16))
+        self.assertFalse(hit)
+        self.assertIn("pip install openwakeword onnxruntime", buf.getvalue())
+
+    def test_keyword_fallback_wake_detector(self):
+        stt = FakeSTTEngine(["no match", "hey kai check the weather"])
+        det = create_wake_detector("keyword", stt_engine=stt)
+        self.assertIsInstance(det, KeywordWakeWordDetector)
+        self.assertFalse(det.detect(b"clip1"))
+        self.assertTrue(det.detect(b"clip2"))
+
+    def test_full_pipeline_with_fakes_drives_states_and_transcripts(self):
+        class FakeChatAssistant:
+            def __init__(self):
+                self.confirm = None
+                self.desktop_confirm = None
+                self.seen = []
+
+            def chat(self, message, on_token=None, is_cancelled=None):
+                self.seen.append(message)
+                reply = "Hello there. Everything is ready."
+                if on_token:
+                    on_token("Hello there. ")
+                    on_token("Everything is ready.")
+                return reply
+
+        states = []
+        sm = VoiceStateMachine(barge_in=False, on_change=states.append)
+        transcripts = []
+        wake = FakeWakeWordDetector([True])
+        rec = FakeAudioRecorder([b"fake-speech"])
+        stt = FakeSTTEngine(["what is my schedule"])
+        tts = FakeTTSEngine()
+        player = FakeAudioPlayer()
+        assistant = FakeChatAssistant()
+
+        pipe = VoicePipeline(
+            assistant=assistant,
+            wake_detector=wake,
+            recorder=rec,
+            stt=stt,
+            tts=tts,
+            player=player,
+            state_machine=sm,
+            on_transcript=lambda role, text: transcripts.append((role, text)),
+        )
+        reply = pipe.run_turn()
+        self.assertEqual(reply, "Hello there. Everything is ready.")
+        self.assertEqual(assistant.seen, ["what is my schedule"])
+        self.assertEqual(
+            transcripts,
+            [("user", "what is my schedule"), ("assistant", "Hello there. Everything is ready.")],
+        )
+        self.assertEqual(tts.spoken_texts, ["Hello there.", "Everything is ready."])
+        self.assertEqual(len(player.played), 2)
+        self.assertEqual(
+            states,
+            [VoiceState.LISTENING, VoiceState.THINKING, VoiceState.SPEAKING, VoiceState.IDLE],
+        )
+
+    def test_voice_safety_confirm_tool_fails_closed_without_typed_or_button_confirm(self):
+        ran_tool = []
+
+        class ConfirmToolAssistant:
+            def __init__(self):
+                self.confirm = None
+                self.desktop_confirm = None
+
+            def chat(self, message, on_token=None, is_cancelled=None):
+                approved = bool(self.confirm and self.confirm("Allow run_command?"))
+                if approved:
+                    ran_tool.append("executed")
+                    return "Command executed."
+                return "Denied: requires typed or button confirmation."
+
+        # Default VoicePipeline confirm_handler fails closed (False), ignoring voice
+        pipe = VoicePipeline(
+            assistant=ConfirmToolAssistant(),
+            wake_detector=FakeWakeWordDetector(),
+            recorder=FakeAudioRecorder([b"run dir"]),
+            stt=FakeSTTEngine(["run dir", "yes allow it"]),
+            tts=FakeTTSEngine(),
+            player=FakeAudioPlayer(),
+        )
+        reply = pipe.run_turn()
+        self.assertEqual(ran_tool, [])
+        self.assertIn("Denied", reply)
+
+        # When explicit button/typed handler approves, tool runs
+        pipe_with_btn = VoicePipeline(
+            assistant=ConfirmToolAssistant(),
+            wake_detector=FakeWakeWordDetector(),
+            recorder=FakeAudioRecorder([b"run dir"]),
+            stt=FakeSTTEngine(["run dir"]),
+            tts=FakeTTSEngine(),
+            player=FakeAudioPlayer(),
+            confirm_handler=lambda _msg: True,
+        )
+        reply2 = pipe_with_btn.run_turn()
+        self.assertEqual(ran_tool, ["executed"])
+        self.assertEqual(reply2, "Command executed.")
 
 
 if __name__ == "__main__":
