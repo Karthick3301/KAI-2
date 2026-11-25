@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import numpy as np
+
 import config as C
 from voice import (
     FakeAudioPlayer,
@@ -18,6 +20,8 @@ from voice import (
     VoiceStateMachine,
     contains_wake_word,
 )
+from voice.audio import EnergyVAD, parse_device_setting
+from voice.stt import FasterWhisperSTT
 
 
 def make_config(**env):
@@ -157,6 +161,75 @@ class VoiceFakesAndLegacyTests(unittest.TestCase):
 
     def test_legacy_exports_preserved(self):
         self.assertTrue(contains_wake_word("hey kai what time is it", "hey kai"))
+
+
+class VADAndSTTTests(unittest.TestCase):
+    def _tone(self, frames: int, amplitude: float, frame_samples: int = 480):
+        return [np.full(frame_samples, amplitude, dtype=np.float32) for _ in range(frames)]
+
+    def test_vad_detects_end_of_speech_after_silence(self):
+        # frame_ms=30 -> 0.03s per frame
+        vad = EnergyVAD(
+            sample_rate=16000,
+            frame_ms=30,
+            energy_threshold=0.02,
+            silence_duration_s=0.3,   # 10 silent frames stop
+            min_speech_s=0.15,        # 5 speech frames minimum
+            max_duration_s=5.0,
+        )
+        stream = (
+            self._tone(3, 0.001)     # pre-speech quiet
+            + self._tone(12, 0.1)    # 0.36s speech
+            + self._tone(15, 0.001)  # 0.45s trailing silence (stops at 10)
+            + self._tone(10, 0.1)    # ignored after end-of-speech
+        )
+        out = vad.process_frames(stream)
+        self.assertIsNotNone(out)
+        # Should stop before the trailing speech burst: 3 pre-roll + 12 speech + 10 silence = 25 frames
+        self.assertEqual(len(out), 25 * 480)
+
+    def test_vad_caps_at_max_duration(self):
+        vad = EnergyVAD(
+            sample_rate=16000,
+            frame_ms=30,
+            energy_threshold=0.02,
+            silence_duration_s=1.0,
+            min_speech_s=0.1,
+            max_duration_s=0.6,  # 20 frames max
+        )
+        stream = self._tone(50, 0.1)  # 1.5s continuous speech
+        out = vad.process_frames(stream)
+        self.assertIsNotNone(out)
+        self.assertEqual(len(out), 20 * 480)
+
+    def test_vad_ignores_short_cough_or_click(self):
+        vad = EnergyVAD(
+            sample_rate=16000,
+            frame_ms=30,
+            energy_threshold=0.02,
+            silence_duration_s=0.15,
+            min_speech_s=0.3,  # requires 10 speech frames
+        )
+        stream = self._tone(2, 0.2) + self._tone(10, 0.0)  # only 0.06s click
+        self.assertIsNone(vad.process_frames(stream))
+
+    def test_parse_device_setting(self):
+        self.assertIsNone(parse_device_setting(""))
+        self.assertEqual(parse_device_setting("2"), 2)
+        self.assertEqual(parse_device_setting("Microphone"), "Microphone")
+
+    def test_missing_faster_whisper_prints_clear_message_without_crashing(self):
+        import io
+        from contextlib import redirect_stdout
+        import voice.stt as stt_mod
+
+        stt_mod._MISSING_FW_WARNED = False
+        stt = FasterWhisperSTT(model_size="base", language="en")
+        buf = io.StringIO()
+        with mock.patch.dict("sys.modules", {"faster_whisper": None}), redirect_stdout(buf):
+            res = stt.transcribe(np.zeros(1600, dtype=np.float32))
+        self.assertEqual(res, "")
+        self.assertIn("pip install faster-whisper", buf.getvalue())
 
 
 if __name__ == "__main__":
