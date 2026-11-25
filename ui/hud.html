@@ -1,206 +1,352 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>KAI // HUD INTERFACE</title>
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <title>KAI // HUD INTERFACE — MARK LVII</title>
   <link rel="stylesheet" href="/ui/hud.css">
 </head>
 <body>
+  <div class="hud-bg-grid"></div>
+  <div class="hud-scanlines"></div>
+
   <div class="hud-container">
-    <!-- Top Bar -->
+    <!-- Top Header Bar -->
     <header class="hud-topbar" role="banner">
-      <div class="brand-section">
-        <span class="brand-logo">KAI</span>
-        <span class="brand-sub">// MARK-II HUD</span>
+      <div class="topbar-left">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24">
+            <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <circle cx="16" cy="16" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
+            <circle cx="16" cy="16" r="2.5" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="brand-titles">
+          <span class="brand-title" id="brandTitle">KAI</span>
+          <span class="brand-subtitle">MARK LVII &middot; PERSONAL AI SYSTEM</span>
+        </div>
+
+        <div class="topbar-menus">
+          <div class="menu-anchor">
+            <button id="setupBtn" type="button" class="icon-btn" title="Setup &amp; Configuration" aria-expanded="false" aria-controls="setupMenu">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+              </svg>
+            </button>
+            <div id="setupMenu" class="hud-dropdown" hidden>
+              <div class="dropdown-title"><span class="accent-bar"></span> SETUP</div>
+              <button type="button" class="dropdown-item" data-modal="customise">CUSTOMISE ASSISTANT</button>
+              <button type="button" class="dropdown-item" data-modal="audio">AUDIO DEVICES</button>
+              <button type="button" class="dropdown-item" data-modal="memory">MEMORY</button>
+              <button type="button" class="dropdown-item" data-modal="engine">ENGINE &amp; PROVIDERS</button>
+              <button type="button" class="dropdown-item" id="createShortcutBtn">CREATE DESKTOP SHORTCUT</button>
+            </div>
+          </div>
+
+          <div class="menu-anchor">
+            <button id="controlsBtn" type="button" class="icon-btn" title="HUD &amp; Voice Controls" aria-expanded="false" aria-controls="controlsMenu">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>
+              </svg>
+            </button>
+            <div id="controlsMenu" class="hud-dropdown" hidden>
+              <div class="dropdown-title"><span class="accent-bar"></span> CONTROLS</div>
+              <button type="button" class="dropdown-item" id="menuFullscreenBtn">FULLSCREEN [F11]</button>
+              <button type="button" class="dropdown-item" id="menuMorningBriefBtn">MORNING BRIEF: <span id="morningBriefState">OFF</span></button>
+              <button type="button" class="dropdown-item" id="menuWakeWordBtn">WAKE WORD: <span id="wakeWordState">OFF</span></button>
+              <button type="button" class="dropdown-item" id="menuPttBtn">PUSH-TO-TALK: <span id="pttState">OFF</span></button>
+              <button type="button" class="dropdown-item" id="menuHudModeBtn">HUD: <span id="hudModeState">HOLO CORE</span></button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div class="status-badge-container">
-        <div id="statusBadge" class="status-badge" role="status" aria-live="polite">
+      <div class="topbar-center">
+        <div id="statusBadge" class="status-badge idle" role="status" aria-live="polite">
           <span class="status-dot"></span>
           <span id="statusText">IDLE</span>
         </div>
       </div>
 
-      <div class="topbar-controls">
-        <div id="liveClock" class="live-clock">--:--:--</div>
-        <a href="/" class="topbar-btn" title="Switch to Classic Web Interface">CLASSIC UI ↗</a>
-        <button id="fullscreenBtn" type="button" class="topbar-btn" title="Toggle Fullscreen (F11)">[ ⛶ ]</button>
+      <div class="topbar-right">
+        <div class="clock-block">
+          <span id="liveClock" class="live-clock">00:00:00</span>
+          <span id="liveDate" class="live-date">---</span>
+        </div>
+        <a href="/" class="topbar-btn" title="Switch to Classic Chat Interface">CLASSIC UI &#8599;</a>
+        <button id="fullscreenBtn" type="button" class="icon-btn" title="Toggle Fullscreen (F11)" aria-label="Toggle Fullscreen">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        </button>
       </div>
     </header>
 
-    <!-- Left Panel: Systems Telemetry -->
-    <aside class="hud-panel hud-systems" aria-label="Systems Telemetry">
-      <div class="panel-header">
-        <span>Systems // Telemetry</span>
-        <span id="sysPollIndicator">●</span>
-      </div>
-
-      <div class="systems-content">
-        <div class="gauges-row">
-          <!-- CPU Gauge -->
+    <!-- Left Column: 4 Stacked Tactical Cards -->
+    <aside class="hud-left-col" aria-label="Systems and Routines">
+      <!-- Card 1: Systems Telemetry (4 Gauges) -->
+      <section class="hud-panel card-systems" aria-label="Systems Telemetry">
+        <div class="panel-header">
+          <span><span class="accent-bar"></span> SYSTEMS</span>
+          <span id="sysPollIndicator" class="header-tag live">LIVE</span>
+        </div>
+        <div class="gauges-grid">
           <div class="gauge-block">
-            <div style="position: relative; width: 96px; height: 96px;">
+            <div class="gauge-wrap">
               <svg class="gauge-svg" viewBox="0 0 100 100">
                 <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
                 <circle id="cpuCircle" class="gauge-progress" cx="50" cy="50" r="40"></circle>
               </svg>
               <div class="gauge-center">
                 <span id="cpuVal" class="gauge-val">--</span>
-                <span class="gauge-unit">%</span>
               </div>
             </div>
-            <span class="gauge-label">CPU LOAD</span>
+            <span class="gauge-label">CPU</span>
           </div>
-
-          <!-- Memory Gauge -->
           <div class="gauge-block">
-            <div style="position: relative; width: 96px; height: 96px;">
+            <div class="gauge-wrap">
               <svg class="gauge-svg" viewBox="0 0 100 100">
                 <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
                 <circle id="memCircle" class="gauge-progress mem" cx="50" cy="50" r="40"></circle>
               </svg>
               <div class="gauge-center">
                 <span id="memVal" class="gauge-val">--</span>
-                <span class="gauge-unit">%</span>
               </div>
             </div>
             <span class="gauge-label">MEMORY</span>
           </div>
+          <div class="gauge-block">
+            <div class="gauge-wrap">
+              <svg class="gauge-svg" viewBox="0 0 100 100">
+                <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
+                <circle id="gpuCircle" class="gauge-progress gpu" cx="50" cy="50" r="40"></circle>
+              </svg>
+              <div class="gauge-center">
+                <span id="gpuVal" class="gauge-val">N/A</span>
+              </div>
+            </div>
+            <span class="gauge-label">GPU</span>
+          </div>
+          <div class="gauge-block">
+            <div class="gauge-wrap">
+              <svg class="gauge-svg" viewBox="0 0 100 100">
+                <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
+                <circle id="tempCircle" class="gauge-progress temp" cx="50" cy="50" r="40"></circle>
+              </svg>
+              <div class="gauge-center">
+                <span id="tempVal" class="gauge-val">N/A</span>
+              </div>
+            </div>
+            <span class="gauge-label">TEMP</span>
+          </div>
         </div>
+      </section>
 
-        <!-- Network Graph -->
-        <div class="network-section">
-          <div class="net-header">
-            <span>NETWORK I/O</span>
-            <span id="netRateText" class="net-rate">-- KB/s</span>
-          </div>
-          <canvas id="netCanvas" class="net-canvas" width="260" height="55"></canvas>
+      <!-- Card 2: Network -->
+      <section class="hud-panel card-network" aria-label="Network Activity">
+        <div class="panel-header">
+          <span><span class="accent-bar"></span> NETWORK</span>
+          <span id="netRateText" class="net-rate">0.0 KB/s</span>
         </div>
-
-        <!-- Diagnostics Box -->
-        <div class="sys-info-box">
-          <div class="sys-info-row">
-            <span class="sys-info-k">RUNTIME</span>
-            <span id="infoRuntime" class="sys-info-v">LOCAL PYTHON</span>
-          </div>
-          <div class="sys-info-row">
-            <span class="sys-info-k">TELEMETRY</span>
-            <span id="infoTelemetry" class="sys-info-v">ACTIVE</span>
-          </div>
-          <div class="sys-info-row">
-            <span class="sys-info-k">AUDIO CHIME</span>
-            <span id="infoChime" class="sys-info-v">SYNTHESIZED</span>
-          </div>
+        <div class="network-wrap">
+          <canvas id="netCanvas" class="net-canvas" width="240" height="46"></canvas>
         </div>
+      </section>
 
-        <!-- Tasks & Routines Section -->
-        <div class="tasks-section" aria-label="Tasks and Routines">
-          <div class="tasks-header">
-            <span class="tasks-header-title">TASKS // ROUTINES</span>
+      <!-- Card 3: Status -->
+      <section class="hud-panel card-status" aria-label="System Status">
+        <div class="panel-header">
+          <span><span class="accent-bar"></span> STATUS</span>
+        </div>
+        <div class="status-rows">
+          <div class="status-row"><span class="sr-k">UPTIME</span><span id="statusUptime" class="sr-v accent">00:00</span></div>
+          <div class="status-row"><span class="sr-k">PROCESSES</span><span id="statusProcs" class="sr-v">--</span></div>
+          <div class="status-row"><span class="sr-k">NETWORK</span><span id="statusNet" class="sr-v">0.0 KB/s</span></div>
+          <div class="status-row"><span class="sr-k">PLATFORM</span><span id="statusPlatform" class="sr-v">WINDOWS</span></div>
+          <div class="status-row"><span class="sr-k">ENGINE</span><span id="statusEngine" class="sr-v accent">--</span></div>
+          <div class="status-row"><span class="sr-k">VOICE</span><span id="statusVoice" class="sr-v">PIPER</span></div>
+        </div>
+      </section>
+
+      <!-- Card 4: Tasks / Routines -->
+      <section class="hud-panel tasks-section" aria-label="Tasks and Routines">
+        <div class="panel-header">
+          <span><span class="accent-bar"></span> <span id="tasksPanelTitle">ROUTINES</span></span>
+          <div class="tasks-header-right">
             <span id="tasksCountBadge" class="tasks-badge">0</span>
+            <button id="tasksModeToggle" type="button" class="mini-switch-btn" title="Switch between Routines and Tasks">TASKS</button>
           </div>
-
-          <div class="tasks-container">
-            <!-- Reminders Subsection -->
-            <div class="tasks-subsection">
-              <div class="subsection-title">UPCOMING REMINDERS</div>
-              <div id="remindersList" class="tasks-list">
-                <div class="tasks-empty">No active reminders</div>
-              </div>
+        </div>
+        <div class="tasks-container">
+          <div id="routinesView" class="tasks-view">
+            <div id="routinesList" class="tasks-list">
+              <div class="tasks-empty">No routines configured</div>
             </div>
-
-            <!-- Routines Subsection -->
-            <div class="tasks-subsection">
-              <div class="subsection-title">RECURRING ROUTINES</div>
-              <div id="routinesList" class="tasks-list">
-                <div class="tasks-empty">No routines configured</div>
-              </div>
+          </div>
+          <div id="tasksView" class="tasks-view" hidden>
+            <div id="remindersList" class="tasks-list">
+              <div class="tasks-empty">No background tasks yet.</div>
             </div>
           </div>
         </div>
-      </div>
+      </section>
     </aside>
 
-    <!-- Center Section: Animated Holographic Orb -->
-    <main class="hud-center" role="main" aria-label="Core State Visualizer">
-      <div class="reticle-container">
-        <div class="reticle-ring reticle-ring-1"></div>
-        <div class="reticle-ring reticle-ring-2"></div>
-        <div class="reticle-ring reticle-ring-3"></div>
-        <canvas id="orbCanvas" width="320" height="320" aria-label="Visual state orb"></canvas>
+    <!-- Center Section: 3D Voice Interface Viewport -->
+    <main class="hud-panel hud-center" role="main" aria-label="Voice Interface">
+      <div class="center-label-top">VOICE INTERFACE</div>
+      <div class="core-stage">
+        <canvas id="orbCanvas" width="520" height="460" aria-label="Visual state orb"></canvas>
       </div>
-      <div id="orbLabel" class="orb-status-text">CORE // IDLE</div>
+      <div class="core-caption">
+        <div class="core-name" id="coreAssistantName">KAI</div>
+        <div id="orbLabel" class="orb-status-text">IDLE</div>
+      </div>
     </main>
 
-    <!-- Right Panel: Communications & Command -->
-    <section class="hud-panel hud-comms" aria-label="Communications Log">
-      <div class="panel-header">
-        <span>Communications // Log</span>
-        <button id="clearLogBtn" type="button" class="topbar-btn" style="padding: 2px 6px; font-size: 10px;">CLEAR</button>
-      </div>
-
-      <div id="chatLog" class="chat-log" role="log" aria-live="polite">
-        <!-- Messages appended dynamically -->
-        <div class="chat-msg system">
-          <div class="msg-meta">
-            <span class="msg-sender">[SYSTEM]</span>
-            <span class="msg-time">BOOT</span>
+    <!-- Right Column: Communications Log + Command Input -->
+    <aside class="hud-right-col">
+      <!-- Communications Log -->
+      <section class="hud-panel hud-comms" aria-label="Communications Log">
+        <div class="panel-header">
+          <span><span class="accent-bar"></span> COMMUNICATIONS</span>
+          <div class="comms-header-right">
+            <span class="header-tag">LOG</span>
+            <button id="clearLogBtn" type="button" class="mini-switch-btn">CLEAR</button>
           </div>
-          <div class="msg-body">KAI Tactical HUD initialized. All neural systems nominal.</div>
         </div>
-      </div>
+        <div id="chatLog" class="chat-log" role="log" aria-live="polite">
+          <div class="chat-msg system">
+            <div class="msg-meta">
+              <span class="msg-sender">SYS</span>
+              <span class="msg-time">BOOT</span>
+            </div>
+            <div class="msg-body">KAI Mark LVII online.</div>
+          </div>
+        </div>
+      </section>
 
-      <!-- Command Bar -->
-      <footer class="hud-command">
-        <div id="audioDeviceDrawer" class="audio-device-drawer" hidden>
-          <label class="device-field">
-            <span>MIC</span>
-            <select id="micDeviceSelect" class="device-select" aria-label="Microphone device"></select>
-          </label>
-          <label class="device-field">
-            <span>SPK</span>
-            <select id="speakerDeviceSelect" class="device-select" aria-label="Speaker device"></select>
-          </label>
+      <!-- Command Card -->
+      <section class="hud-panel hud-command" aria-label="Command Input">
+        <div class="panel-header">
+          <span><span class="accent-bar"></span> COMMAND</span>
+          <span class="header-tag">INPUT</span>
         </div>
+
+        <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Drop a file or click to attach">
+          <span>+ DROP A FILE OR FOLDER &middot; OR CLICK</span>
+          <input id="fileInput" type="file" hidden multiple>
+        </div>
+        <div id="loadedDocsWrap" class="loaded-docs-wrap">
+          <span id="loadedDocsText" class="loaded-docs-empty">No file loaded</span>
+        </div>
+
         <div class="input-row">
-          <textarea id="cmdInput" class="cmd-input" placeholder="Enter transmission or command..." rows="1" aria-label="Command message input"></textarea>
+          <span class="input-prompt">&gt;</span>
+          <textarea id="cmdInput" class="cmd-input" placeholder="Type a command or question..." rows="1" aria-label="Command message input"></textarea>
+          <button id="sendBtn" type="button" class="send-icon-btn" title="Transmit Message (Enter)" aria-label="Send">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
         </div>
+
         <div class="cmd-actions">
-          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Server Hands-Free Voice" aria-pressed="false">VOICE: OFF</button>
+          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Hands-Free Voice Loop" aria-pressed="false">VOICE: OFF</button>
           <button id="micBtn" type="button" class="hud-btn" title="Listen Once via Server Mic" aria-pressed="false">MIC</button>
           <button id="muteBtn" type="button" class="hud-btn" title="Mute / Unmute Mic (F4)" aria-pressed="false">MUTE</button>
-          <button id="audioCfgBtn" type="button" class="hud-btn" title="Select Audio Devices" aria-expanded="false">AUDIO</button>
-          <button id="stopBtn" type="button" class="hud-btn danger" title="Stop Transmission / Playback (Esc)" disabled>STOP</button>
-          <button id="sendBtn" type="button" class="hud-btn primary" title="Transmit Message">TRANSMIT ↵</button>
+          <button id="stopBtn" type="button" class="hud-btn danger" title="Interrupt Active Transmission / Playback (Esc)" disabled>INTERRUPT</button>
         </div>
-      </footer>
-    </section>
+      </section>
+    </aside>
 
     <!-- Footer Bar -->
     <footer class="hud-footer" role="contentinfo">
       <div class="footer-left">
-        <span>MODEL:</span>
-        <span id="footerModel" class="footer-highlight">INITIALIZING...</span>
+        <span class="footer-pill"><span class="dot cyan"></span> ENGINE &middot; <strong id="footerModel">--</strong></span>
+        <span class="footer-pill"><span id="footerMicDot" class="dot"></span> MIC &middot; <strong id="footerMicText">OFF</strong></span>
+        <span class="footer-pill"><span class="dot cyan"></span> PROTOCOL &middot; <strong>LVII</strong></span>
+        <span class="footer-pill"><span id="toolsFlagDot" class="flag-dot"></span> TOOLS: <strong id="toolsFlagText">ON</strong></span>
+        <span class="footer-pill"><span id="desktopFlagDot" class="flag-dot"></span> DESKTOP CONTROL: <strong id="desktopFlagText">OFF</strong></span>
       </div>
-
-      <div class="footer-center">
-        <div class="footer-flag">
-          <span id="toolsFlagDot" class="flag-dot"></span>
-          <span>TOOLS: <strong id="toolsFlagText">OFF</strong></span>
-        </div>
-        <div class="footer-flag">
-          <span id="desktopFlagDot" class="flag-dot"></span>
-          <span>DESKTOP CONTROL: <strong id="desktopFlagText">OFF</strong></span>
-        </div>
-      </div>
-
       <div class="footer-right">
-        <span>[F11] FULLSCREEN</span>
-        <a href="/" class="footer-link">CLASSIC UI ↗</a>
+        <span class="hotkey-hint">F4 MUTE</span>
+        <span class="hotkey-hint">F11 FULLSCREEN</span>
+        <span class="hotkey-hint">ESC INTERRUPT</span>
+        <a href="/" class="footer-link">CLASSIC UI &#8599;</a>
       </div>
     </footer>
+  </div>
+
+  <!-- Modal Overlay (Customise, Audio Devices, Memory, Engine) -->
+  <div id="hudModalBackdrop" class="hud-modal-backdrop" hidden>
+    <div class="hud-panel hud-modal" role="dialog" aria-modal="true" aria-labelledby="hudModalTitle">
+      <div class="panel-header">
+        <span id="hudModalTitle"><span class="accent-bar"></span> SETTINGS</span>
+        <button id="hudModalClose" type="button" class="mini-switch-btn" aria-label="Close modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <!-- Customise Assistant View -->
+        <div id="modalCustomise" class="modal-view" hidden>
+          <label class="modal-label">ASSISTANT NAME
+            <input id="custName" type="text" class="modal-input" maxlength="40">
+          </label>
+          <label class="modal-label">YOUR NAME / ROLE NOTE
+            <input id="custRole" type="text" class="modal-input" maxlength="200">
+          </label>
+          <div class="modal-row-2">
+            <label class="modal-label">TTS ENGINE
+              <select id="custTtsEngine" class="modal-input">
+                <option value="piper">Piper (Offline)</option>
+                <option value="edge">Edge (Online)</option>
+                <option value="legacy">Legacy (pyttsx3)</option>
+              </select>
+            </label>
+            <label class="modal-label">TTS VOICE
+              <input id="custTtsVoice" type="text" class="modal-input" placeholder="Default voice">
+            </label>
+          </div>
+          <div class="color-picker-block">
+            <div class="color-picker-header">
+              <span>UI COLOUR &mdash; drag the handle</span>
+              <button id="custColorDefault" type="button" class="mini-switch-btn">DEFAULT</button>
+            </div>
+            <div class="color-wheel-wrap">
+              <canvas id="colorWheelCanvas" width="136" height="136"></canvas>
+            </div>
+            <input id="custColorHex" type="text" class="modal-input" value="#00d4ff" maxlength="7">
+          </div>
+          <div class="modal-actions">
+            <button id="custApplyBtn" type="button" class="hud-btn primary">&#9654; APPLY CHANGES</button>
+            <button id="custCancelBtn" type="button" class="hud-btn">CANCEL</button>
+          </div>
+        </div>
+
+        <!-- Audio Devices View -->
+        <div id="modalAudio" class="modal-view" hidden>
+          <label class="modal-label">MICROPHONE INPUT DEVICE
+            <select id="micDeviceSelect" class="modal-input"></select>
+          </label>
+          <label class="modal-label">SPEAKER OUTPUT DEVICE
+            <select id="speakerDeviceSelect" class="modal-input"></select>
+          </label>
+          <div class="modal-actions">
+            <button id="audioRefreshBtn" type="button" class="hud-btn">REFRESH DEVICES</button>
+            <button id="audioDoneBtn" type="button" class="hud-btn primary">DONE</button>
+          </div>
+        </div>
+
+        <!-- Memory View -->
+        <div id="modalMemory" class="modal-view" hidden>
+          <div class="memory-add-row">
+            <input id="memoryAddInput" type="text" class="modal-input" placeholder="Add a lasting fact...">
+            <button id="memoryAddBtn" type="button" class="hud-btn primary">ADD</button>
+          </div>
+          <div id="memoryModalList" class="memory-modal-list"></div>
+        </div>
+
+        <!-- Engine & Providers View -->
+        <div id="modalEngine" class="modal-view" hidden>
+          <div id="engineModelsList" class="engine-models-list"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="/ui/hud.js"></script>
