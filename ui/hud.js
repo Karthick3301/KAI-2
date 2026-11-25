@@ -1,59 +1,56 @@
-/* KAI Tactical HUD Frontend Script - Original Design (Offline, Zero External Dependencies) */
-
+/* KAI Mark LVII Tactical HUD Logic — Offline Vanilla JS */
 (function () {
   "use strict";
 
-  // State: IDLE | LISTENING | THINKING | SPEAKING | MUTED
-  let currentState = "IDLE";
+  const $ = (id) => document.getElementById(id);
+
+  /* ---------- Core State ---------- */
+  let currentState = "IDLE"; // IDLE | LISTENING | THINKING | SPEAKING | MUTED
+  let hudVisualMode = localStorage.getItem("kai-hud-visual") || "holo"; // holo | reactor
   let isBusy = false;
+  let speakEnabled = false;
   let streamAbort = null;
-  let speakEnabled = localStorage.getItem("kai-hud-speak") === "on";
-  let netHistory = new Array(30).fill(0);
-  let animFrameId = null;
+  let pttMode = localStorage.getItem("kai-hud-ptt") === "on";
+  let wakeWordOn = false;
+  let serverVoiceState = { enabled: false, state: "idle", muted: false, tts_engine: "piper", tts_voice: "", wake_model: "hey_jarvis" };
+  let cachedState = {};
 
-  // Concentric ripples for LISTENING state
-  let ripples = [];
+  /* ---------- Accent Color Wheel & Theme ---------- */
+  function hexToRgb(hex) {
+    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || "");
+    return m ? `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}` : "0, 212, 255";
+  }
 
-  // DOM Elements
-  const statusBadge = document.getElementById("statusBadge");
-  const statusText = document.getElementById("statusText");
-  const liveClock = document.getElementById("liveClock");
-  const fullscreenBtn = document.getElementById("fullscreenBtn");
-  const cpuVal = document.getElementById("cpuVal");
-  const cpuCircle = document.getElementById("cpuCircle");
-  const memVal = document.getElementById("memVal");
-  const memCircle = document.getElementById("memCircle");
-  const netRateText = document.getElementById("netRateText");
-  const netCanvas = document.getElementById("netCanvas");
-  const orbCanvas = document.getElementById("orbCanvas");
-  const orbLabel = document.getElementById("orbLabel");
-  const chatLog = document.getElementById("chatLog");
-  const clearLogBtn = document.getElementById("clearLogBtn");
-  const cmdInput = document.getElementById("cmdInput");
-  const sendBtn = document.getElementById("sendBtn");
-  const stopBtn = document.getElementById("stopBtn");
-  const micBtn = document.getElementById("micBtn");
-  const speakToggleBtn = document.getElementById("speakToggleBtn");
-  const footerModel = document.getElementById("footerModel");
-  const toolsFlagDot = document.getElementById("toolsFlagDot");
-  const toolsFlagText = document.getElementById("toolsFlagText");
-  const desktopFlagDot = document.getElementById("desktopFlagDot");
-  const desktopFlagText = document.getElementById("desktopFlagText");
+  function applyAccentColor(hex) {
+    const clean = /^#[0-9a-f]{6}$/i.test(hex || "") ? hex : "#00d4ff";
+    document.documentElement.style.setProperty("--accent-cyan", clean);
+    document.documentElement.style.setProperty("--accent-cyan-rgb", hexToRgb(clean));
+    localStorage.setItem("kai-hud-accent", clean);
+    const hexInput = $("custColorHex");
+    if (hexInput) hexInput.value = clean;
+  }
+  applyAccentColor(localStorage.getItem("kai-hud-accent") || "#00d4ff");
 
-  /* ---------- Live Clock ---------- */
+  /* ---------- Clock & Date ---------- */
   function updateClock() {
     const now = new Date();
     const h = String(now.getHours()).padStart(2, "0");
     const m = String(now.getMinutes()).padStart(2, "0");
     const s = String(now.getSeconds()).padStart(2, "0");
-    if (liveClock) {
-      liveClock.textContent = `${h}:${m}:${s}`;
+    if ($("liveClock")) $("liveClock").textContent = `${h}:${m}:${s}`;
+    if ($("liveDate")) {
+      $("liveDate").textContent = now.toLocaleDateString("en-GB", {
+        weekday: "short",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
     }
   }
   setInterval(updateClock, 1000);
   updateClock();
 
-  /* ---------- Fullscreen (F11 + Button) ---------- */
+  /* ---------- Fullscreen ---------- */
   function toggleFullscreen() {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(() => {});
@@ -61,17 +58,8 @@
       document.exitFullscreen().catch(() => {});
     }
   }
-
-  if (fullscreenBtn) {
-    fullscreenBtn.onclick = toggleFullscreen;
-  }
-
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "F11") {
-      e.preventDefault();
-      toggleFullscreen();
-    }
-  });
+  if ($("fullscreenBtn")) $("fullscreenBtn").onclick = toggleFullscreen;
+  if ($("menuFullscreenBtn")) $("menuFullscreenBtn").onclick = () => { closeAllMenus(); toggleFullscreen(); };
 
   /* ---------- Audio Chime (Web Audio API) ---------- */
   function playJarvisChime() {
@@ -83,18 +71,14 @@
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-
       osc.type = "sine";
-      osc.frequency.setValueAtTime(587.33, now); // D5
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.08); // A5
-
+      osc.frequency.setValueAtTime(587.33, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.08);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.11, now + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-
       osc.connect(gain);
       gain.connect(ctx.destination);
-
       osc.start(now);
       osc.stop(now + 0.19);
     } catch (e) {}
@@ -103,67 +87,231 @@
   /* ---------- State Management ---------- */
   function setState(state) {
     currentState = state;
-    if (!statusBadge || !statusText || !orbLabel) return;
-
-    statusBadge.className = "status-badge";
-    statusText.textContent = state;
-
-    switch (state) {
-      case "LISTENING":
-        statusBadge.classList.add("listening");
-        orbLabel.textContent = "CORE // AUDIO INPUT DETECTED";
-        break;
-      case "THINKING":
-        statusBadge.classList.add("thinking");
-        orbLabel.textContent = "CORE // NEURAL PROCESSING";
-        break;
-      case "SPEAKING":
-        statusBadge.classList.add("speaking");
-        orbLabel.textContent = "CORE // SYNTHESIS ACTIVE";
-        break;
-      case "MUTED":
-        statusBadge.classList.add("muted");
-        orbLabel.textContent = "CORE // MUTED";
-        break;
-      case "IDLE":
-      default:
-        orbLabel.textContent = "CORE // IDLE";
-        break;
-    }
+    const badge = $("statusBadge");
+    const txt = $("statusText");
+    const lbl = $("orbLabel");
+    if (badge) badge.className = `status-badge ${state.toLowerCase()}`;
+    if (txt) txt.textContent = state;
+    if (lbl) lbl.textContent = state;
   }
 
-  /* ---------- Telemetry Polling (/api/system) ---------- */
-  function updateGauge(circle, textEl, value) {
+  /* ---------- 3D Wireframe Sphere + Orbital Rings + Equalizer ---------- */
+  const orbCanvas = $("orbCanvas");
+  let phase = 0;
+  const particles = Array.from({ length: 44 }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    r: 0.7 + Math.random() * 1.4,
+    v: 0.0003 + Math.random() * 0.0007,
+  }));
+
+  function getStateColor(state) {
+    if (state === "LISTENING") return { main: "#18dc7a", rgb: "24, 220, 122" };
+    if (state === "THINKING") return { main: "#ff9f1a", rgb: "255, 159, 26" };
+    if (state === "MUTED") return { main: "#ff3b5c", rgb: "255, 59, 92" };
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan").trim() || "#00d4ff";
+    const rgb = getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan-rgb").trim() || "0, 212, 255";
+    return { main: accent, rgb };
+  }
+
+  function renderOrb() {
+    if (!orbCanvas) return;
+    const ctx = orbCanvas.getContext("2d");
+    if (!ctx) return;
+    const w = orbCanvas.width;
+    const h = orbCanvas.height;
+    const cx = w / 2;
+    const cy = h * 0.41;
+
+    ctx.clearRect(0, 0, w, h);
+
+    const speed =
+      currentState === "THINKING" ? 0.045 :
+      currentState === "SPEAKING" ? 0.036 :
+      currentState === "LISTENING" ? 0.02 :
+      currentState === "MUTED" ? 0.004 : 0.012;
+    phase += speed;
+
+    const palette = getStateColor(currentState);
+    const accentCyan = getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan").trim() || "#00d4ff";
+    const accentRgb = getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan-rgb").trim() || "0, 212, 255";
+
+    // Ambient particles
+    particles.forEach((p) => {
+      p.y -= p.v;
+      if (p.y < 0) p.y = 1;
+      ctx.beginPath();
+      ctx.arc(p.x * w, p.y * h * 0.85, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${palette.rgb}, 0.28)`;
+      ctx.fill();
+    });
+
+    // Perspective floor grid
+    ctx.save();
+    ctx.strokeStyle = `rgba(${accentRgb}, 0.09)`;
+    ctx.lineWidth = 1;
+    const horizonY = h * 0.78;
+    for (let i = -6; i <= 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx + i * 24, horizonY);
+      ctx.lineTo(cx + i * 70, h);
+      ctx.stroke();
+    }
+    for (let j = 0; j < 5; j++) {
+      const y = horizonY + (j * j * 4.5);
+      ctx.beginPath();
+      ctx.moveTo(16, y);
+      ctx.lineTo(w - 16, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Base holographic projection rings beneath sphere
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 92, 130 - i * 32, 34 - i * 8, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${palette.rgb}, ${0.28 - i * 0.07})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    if (hudVisualMode === "reactor") {
+      // Reactor Core Mode
+      const pulse = 1 + Math.sin(phase * 2) * (currentState === "SPEAKING" ? 0.1 : 0.04);
+      const R = 64 * pulse;
+      for (let k = 0; k < 3; k++) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(phase * (k % 2 === 0 ? 1 : -1.4));
+        ctx.beginPath();
+        ctx.arc(0, 0, R + k * 20, 0, Math.PI * 1.45);
+        ctx.strokeStyle = k === 1 ? palette.main : `rgba(${accentRgb}, 0.65)`;
+        ctx.lineWidth = k === 0 ? 4 : 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, R);
+      g.addColorStop(0, `rgba(${palette.rgb}, 0.85)`);
+      g.addColorStop(1, `rgba(${palette.rgb}, 0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // 3D Wireframe Sphere Mode
+      const R = 58 + (currentState === "SPEAKING" ? Math.sin(phase * 4) * 4 : 0);
+      const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, R * 1.35);
+      grad.addColorStop(0, `rgba(${palette.rgb}, 0.55)`);
+      grad.addColorStop(0.55, `rgba(${accentRgb}, 0.16)`);
+      grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Latitude lines
+      for (let lat = -2; lat <= 2; lat++) {
+        const yOff = (lat / 3) * R;
+        const rx = Math.sqrt(Math.max(1, R * R - yOff * yOff));
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + yOff, rx, rx * 0.25, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${accentRgb}, 0.35)`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      // Rotating longitude meridians
+      for (let lon = 0; lon < 6; lon++) {
+        const ang = (lon / 6) * Math.PI + phase * 0.8;
+        const rx = Math.abs(Math.cos(ang)) * R;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, Math.max(2, rx), R, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${accentRgb}, 0.32)`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      // Outer sphere rim
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${accentRgb}, 0.7)`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Tilted orbital rings + orbiting nodes
+      const drawOrbit = (rx, ry, tilt, spd, color) => {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(tilt);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        const nx = Math.cos(phase * spd) * rx;
+        const ny = Math.sin(phase * spd) * ry;
+        ctx.beginPath();
+        ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = palette.main;
+        ctx.fill();
+        ctx.restore();
+      };
+      drawOrbit(138, 36, 0.06, 1.3, `rgba(${accentRgb}, 0.38)`);
+      drawOrbit(118, 32, -0.68, -1.7, `rgba(${palette.rgb}, 0.72)`);
+    }
+
+    // Bottom Equalizer Waveform Bar
+    const eqY = h - 18;
+    const bars = 36;
+    const eqW = 260;
+    const startX = cx - eqW / 2;
+    for (let i = 0; i < bars; i++) {
+      let amp = 2;
+      if (currentState === "SPEAKING") amp = 4 + Math.abs(Math.sin(phase * 4 + i * 0.45)) * 16;
+      else if (currentState === "LISTENING") amp = 3 + Math.abs(Math.sin(phase * 2.5 + i * 0.35)) * 9;
+      else if (currentState === "THINKING") amp = 3 + Math.abs(Math.cos(phase * 5 + i * 0.3)) * 11;
+      else if (currentState === "MUTED") amp = 1.5;
+      else amp = 2 + Math.abs(Math.sin(phase + i * 0.25)) * 3;
+
+      ctx.fillStyle = `rgba(${palette.rgb}, ${currentState === "MUTED" ? 0.35 : 0.75})`;
+      ctx.fillRect(startX + i * (eqW / bars), eqY - amp / 2, 4, amp);
+    }
+
+    requestAnimationFrame(renderOrb);
+  }
+  requestAnimationFrame(renderOrb);
+
+  /* ---------- Telemetry Polling (/api/system?extended=1) ---------- */
+  const netHistory = new Array(28).fill(0);
+
+  function updateGauge(circle, textEl, value, unit) {
     if (value === null || value === undefined || isNaN(value)) {
       if (textEl) textEl.textContent = "N/A";
       if (circle) circle.style.strokeDashoffset = "251.2";
       return;
     }
     const val = Math.max(0, Math.min(100, Math.round(value)));
-    if (textEl) textEl.textContent = String(val);
-    if (circle) {
-      // 251.2 is circumference of r=40
-      const offset = 251.2 - (val / 100) * 251.2;
-      circle.style.strokeDashoffset = String(offset);
-    }
+    if (textEl) textEl.textContent = `${val}${unit || "%"}`;
+    if (circle) circle.style.strokeDashoffset = String(251.2 - (val / 100) * 251.2);
   }
 
   function drawNetGraph() {
+    const netCanvas = $("netCanvas");
     if (!netCanvas) return;
     const ctx = netCanvas.getContext("2d");
     if (!ctx) return;
     const w = netCanvas.width;
     const h = netCanvas.height;
-
     ctx.clearRect(0, 0, w, h);
 
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan").trim() || "#00d4ff";
+    const accentRgb = getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan-rgb").trim() || "0, 212, 255";
     const max = Math.max(10, ...netHistory);
     const step = w / (netHistory.length - 1);
 
     ctx.beginPath();
-    ctx.strokeStyle = "#00f0ff";
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 1.5;
-
     for (let i = 0; i < netHistory.length; i++) {
       const x = i * step;
       const y = h - (netHistory[i] / max) * (h - 6) - 3;
@@ -172,271 +320,403 @@
     }
     ctx.stroke();
 
-    // Fill gradient under line
     ctx.lineTo(w, h);
     ctx.lineTo(0, h);
     ctx.closePath();
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, "rgba(0, 240, 255, 0.2)");
-    grad.addColorStop(1, "rgba(0, 240, 255, 0.0)");
+    grad.addColorStop(0, `rgba(${accentRgb}, 0.22)`);
+    grad.addColorStop(1, `rgba(${accentRgb}, 0)`);
     ctx.fillStyle = grad;
     ctx.fill();
+  }
+
+  function formatUptime(sec) {
+    if (sec === null || sec === undefined) return "--";
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    const h = Math.floor(m / 60);
+    if (h > 0) return `${String(h).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
 
   async function pollSystem() {
     try {
-      const res = await fetch("/api/system", { cache: "no-store" });
+      const res = await fetch("/api/system?extended=1", { cache: "no-store" });
       if (!res.ok) return;
-      const data = await res.json();
+      const d = await res.json();
 
-      updateGauge(cpuCircle, cpuVal, data.cpu_percent);
-      updateGauge(memCircle, memVal, data.memory_percent);
+      updateGauge($("cpuCircle"), $("cpuVal"), d.cpu_percent, "%");
+      updateGauge($("memCircle"), $("memVal"), d.memory_percent, "%");
+      updateGauge($("gpuCircle"), $("gpuVal"), d.gpu_percent, "%");
+      updateGauge($("tempCircle"), $("tempVal"), d.temp_c, "°");
 
-      if (data.network_kbps !== null && data.network_kbps !== undefined) {
-        if (netRateText) netRateText.textContent = `${Number(data.network_kbps).toFixed(1)} KB/s`;
+      if (d.network_kbps !== null && d.network_kbps !== undefined) {
+        const rateStr = `${Number(d.network_kbps).toFixed(1)} KB/s`;
+        if ($("netRateText")) $("netRateText").textContent = rateStr;
+        if ($("statusNet")) $("statusNet").textContent = rateStr;
         netHistory.shift();
-        netHistory.push(Number(data.network_kbps) || 0);
-      } else {
-        if (netRateText) netRateText.textContent = "N/A";
-        netHistory.shift();
-        netHistory.push(0);
+        netHistory.push(Number(d.network_kbps) || 0);
       }
       drawNetGraph();
-    } catch (e) {
-      updateGauge(cpuCircle, cpuVal, null);
-      updateGauge(memCircle, memVal, null);
-      if (netRateText) netRateText.textContent = "N/A";
-    }
-  }
 
+      if ($("statusUptime")) $("statusUptime").textContent = formatUptime(d.uptime_seconds);
+      if ($("statusProcs")) $("statusProcs").textContent = d.process_count !== null ? String(d.process_count) : "N/A";
+      if ($("statusPlatform")) $("statusPlatform").textContent = d.platform || "WINDOWS";
+    } catch (e) {}
+  }
   setInterval(pollSystem, 2000);
   pollSystem();
 
-  /* ---------- Holographic Orb Visualizer (Canvas) ---------- */
-  let orbPhase = 0;
+  /* ---------- Communications Log ---------- */
+  function formatTime() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+  }
 
-  function renderOrb() {
-    if (!orbCanvas) return;
-    const ctx = orbCanvas.getContext("2d");
-    if (!ctx) return;
+  function appendMessage(sender, text) {
+    const chatLog = $("chatLog");
+    if (!chatLog) return document.createElement("div");
 
-    const w = orbCanvas.width;
-    const h = orbCanvas.height;
-    const cx = w / 2;
-    const cy = h / 2;
+    const row = document.createElement("div");
+    const cls = sender === "YOU" ? "user" : sender === "KAI" ? "kai" : "system";
+    row.className = `chat-msg ${cls}`;
 
-    ctx.clearRect(0, 0, w, h);
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    const sSpan = document.createElement("span");
+    sSpan.className = "msg-sender";
+    sSpan.textContent = sender === "SYSTEM" ? "SYS" : sender;
+    const tSpan = document.createElement("span");
+    tSpan.className = "msg-time";
+    tSpan.textContent = formatTime();
+    meta.append(sSpan, tSpan);
 
-    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const speed = prefersReducedMotion ? 0 : 0.025;
+    const body = document.createElement("div");
+    body.className = "msg-body";
+    body.textContent = text;
 
-    orbPhase += speed;
+    row.append(meta, body);
+    chatLog.appendChild(row);
+    chatLog.scrollTop = chatLog.scrollHeight;
+    return body;
+  }
 
-    let baseColor = "#00d2be";
-    let glowColor = "rgba(0, 210, 190, 0.25)";
-    let waveAmplitude = 4;
-    let waveFreq = 6;
-    let radius = 60;
-
-    switch (currentState) {
-      case "LISTENING":
-        baseColor = "#00f0ff";
-        glowColor = "rgba(0, 240, 255, 0.4)";
-        waveAmplitude = 7 + Math.sin(orbPhase * 3) * 4;
-        waveFreq = 8;
-        radius = 64;
-
-        // Radiating soundwave ripples
-        if (!prefersReducedMotion && Math.random() < 0.12) {
-          ripples.push({ r: radius, opacity: 0.8 });
-        }
-        break;
-
-      case "THINKING":
-        baseColor = "#ffb800";
-        glowColor = "rgba(255, 184, 0, 0.45)";
-        waveAmplitude = 12 + Math.sin(orbPhase * 6) * 3;
-        waveFreq = 14;
-        radius = 60 + Math.sin(orbPhase * 5) * 4;
-        break;
-
-      case "SPEAKING":
-        baseColor = "#2bf075";
-        glowColor = "rgba(43, 240, 117, 0.5)";
-        waveAmplitude = 15 * Math.abs(Math.sin(orbPhase * 4.5));
-        waveFreq = 10;
-        radius = 66 + Math.sin(orbPhase * 2) * 3;
-        break;
-
-      case "MUTED":
-        baseColor = "#5e829d";
-        glowColor = "rgba(94, 130, 157, 0.2)";
-        waveAmplitude = 1;
-        waveFreq = 4;
-        radius = 55;
-        break;
-
-      case "IDLE":
-      default:
-        baseColor = "#00d2be";
-        glowColor = "rgba(0, 210, 190, 0.25)";
-        waveAmplitude = 4 + Math.sin(orbPhase) * 2;
-        waveFreq = 6;
-        radius = 60 + Math.sin(orbPhase * 1.5) * 3;
-        break;
-    }
-
-    // Draw ripples (LISTENING mode)
-    for (let i = ripples.length - 1; i >= 0; i--) {
-      const rip = ripples[i];
-      rip.r += 1.8;
-      rip.opacity -= 0.015;
-      if (rip.opacity <= 0) {
-        ripples.splice(i, 1);
-        continue;
+  if ($("clearLogBtn")) {
+    $("clearLogBtn").onclick = () => {
+      if ($("chatLog")) {
+        $("chatLog").innerHTML = "";
+        appendMessage("SYSTEM", "Communications buffer cleared.");
       }
-      ctx.beginPath();
-      ctx.arc(cx, cy, rip.r, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(0, 240, 255, ${rip.opacity})`;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+    };
+  }
+
+  function appendApprovalCard(ev) {
+    const chatLog = $("chatLog");
+    if (!chatLog) return;
+    const card = document.createElement("div");
+    card.className = "approval-card";
+    const txt = document.createElement("div");
+    txt.style.fontSize = "11px";
+    txt.textContent = ev.message;
+
+    const actions = document.createElement("div");
+    actions.className = "approval-actions";
+    const allowBtn = document.createElement("button");
+    allowBtn.type = "button";
+    allowBtn.className = "hud-btn primary";
+    allowBtn.textContent = "ALLOW";
+    const denyBtn = document.createElement("button");
+    denyBtn.type = "button";
+    denyBtn.className = "hud-btn danger";
+    denyBtn.textContent = "DENY";
+
+    const sendDecision = async (allow) => {
+      allowBtn.disabled = true;
+      denyBtn.disabled = true;
+      txt.textContent += allow ? " [ALLOWED]" : " [DENIED]";
+      await fetch("/api/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: ev.id, allow }),
+      });
+    };
+    allowBtn.onclick = () => sendDecision(true);
+    denyBtn.onclick = () => sendDecision(false);
+    actions.append(allowBtn, denyBtn);
+    card.append(txt, actions);
+    chatLog.appendChild(card);
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  /* ---------- State Load & Docs ---------- */
+  function renderDocs(docs) {
+    const wrap = $("loadedDocsWrap");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    const list = Array.isArray(docs) ? docs : [];
+    if (list.length === 0) {
+      wrap.innerHTML = '<span id="loadedDocsText" class="loaded-docs-empty">No file loaded</span>';
+      return;
     }
+    list.forEach((d) => {
+      const chip = document.createElement("span");
+      chip.className = "doc-chip";
+      chip.textContent = d.name;
+      const x = document.createElement("button");
+      x.type = "button";
+      x.textContent = "×";
+      x.title = "Remove attached file";
+      x.onclick = async () => {
+        const res = await fetch("/api/docs/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: d.name }),
+        });
+        if (res.ok) {
+          const snap = await res.json();
+          renderDocs(snap.docs);
+        }
+      };
+      chip.appendChild(x);
+      wrap.appendChild(chip);
+    });
+  }
 
-    // Outer Glow Radial Gradient
-    const grad = ctx.createRadialGradient(cx, cy, radius * 0.4, cx, cy, radius * 1.55);
-    grad.addColorStop(0, glowColor);
-    grad.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * 1.55, 0, Math.PI * 2);
-    ctx.fill();
+  function applyAppState(state, loadHistory) {
+    cachedState = state || {};
+    const name = state.name || "KAI";
+    if ($("brandTitle")) $("brandTitle").textContent = name.toUpperCase();
+    if ($("coreAssistantName")) $("coreAssistantName").textContent = name.toUpperCase();
 
-    // Fast Rotating Orbital Rings in THINKING mode
-    if (currentState === "THINKING" && !prefersReducedMotion) {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(orbPhase * 4);
-      ctx.strokeStyle = "rgba(255, 184, 0, 0.5)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius * 1.25, 0, Math.PI * 1.2);
-      ctx.stroke();
-      ctx.restore();
+    const engineLabel = `${state.model || "--"} // ${state.provider || "--"}`;
+    if ($("footerModel")) $("footerModel").textContent = engineLabel;
+    if ($("statusEngine")) $("statusEngine").textContent = (state.model || "--").toUpperCase();
+
+    if ($("toolsFlagDot") && $("toolsFlagText")) {
+      const on = Boolean(state.tools);
+      $("toolsFlagDot").classList.toggle("on", on);
+      $("toolsFlagText").textContent = on ? "ON" : "OFF";
     }
-
-    // Wavy Contour Perimeter
-    ctx.beginPath();
-    const points = 72;
-    for (let i = 0; i <= points; i++) {
-      const angle = (i / points) * Math.PI * 2;
-      const offset = Math.sin(angle * waveFreq + orbPhase * 2.2) * waveAmplitude;
-      const r = radius + offset;
-      const x = cx + Math.cos(angle) * r;
-      const y = cy + Math.sin(angle) * r;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+    if ($("desktopFlagDot") && $("desktopFlagText")) {
+      const dt = Boolean(state.desktop_control);
+      $("desktopFlagDot").classList.toggle("on", dt);
+      $("desktopFlagText").textContent = dt ? "ON" : "OFF";
     }
-    ctx.closePath();
-    ctx.strokeStyle = baseColor;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+    renderDocs(state.docs);
 
-    // Inner Concentric Ring
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * 0.48, 0, Math.PI * 2);
-    ctx.strokeStyle = glowColor;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Perimeter Nodes
-    const nodeCount = currentState === "THINKING" ? 8 : 6;
-    for (let j = 0; j < nodeCount; j++) {
-      const pAngle = orbPhase + (j * Math.PI * 2) / nodeCount;
-      const px = cx + Math.cos(pAngle) * (radius + 2);
-      const py = cy + Math.sin(pAngle) * (radius + 2);
-      ctx.beginPath();
-      ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-      ctx.fillStyle = baseColor;
-      ctx.fill();
-    }
-
-    if (!document.hidden) {
-      animFrameId = requestAnimationFrame(renderOrb);
+    if (loadHistory && Array.isArray(state.history) && state.history.length > 0) {
+      state.history.forEach((m) => {
+        appendMessage(m.role === "assistant" ? "KAI" : "YOU", m.content);
+      });
     }
   }
 
-  // Animation tab-visibility pausing
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
-      if (!animFrameId) animFrameId = requestAnimationFrame(renderOrb);
-    } else {
-      if (animFrameId) {
-        cancelAnimationFrame(animFrameId);
-        animFrameId = null;
-      }
-    }
-  });
-
-  animFrameId = requestAnimationFrame(renderOrb);
-
-  /* ---------- Text-to-Speech (Speaker) ---------- */
-  function speakText(text) {
-    if (!speakEnabled || !("speechSynthesis" in window) || !text) return;
+  async function loadState(loadHistory = true) {
     try {
-      window.speechSynthesis.cancel();
-      const utt = new SpeechSynthesisUtterance(text);
-      utt.rate = 1.05;
-      utt.onstart = () => {
-        if (currentState !== "LISTENING" && currentState !== "THINKING") {
-          setState("SPEAKING");
-        }
-      };
-      utt.onend = () => {
-        if (!isBusy) setState("IDLE");
-      };
-      utt.onerror = () => {
-        if (!isBusy) setState("IDLE");
-      };
-      window.speechSynthesis.speak(utt);
+      const res = await fetch("/api/state", { cache: "no-store" });
+      if (res.ok) applyAppState(await res.json(), loadHistory);
     } catch (e) {}
   }
+  loadState(true);
 
-  /* ---------- Server-Side Voice Controls & Device Selection ---------- */
-  const muteBtn = document.getElementById("muteBtn");
-  const audioCfgBtn = document.getElementById("audioCfgBtn");
-  const audioDeviceDrawer = document.getElementById("audioDeviceDrawer");
-  const micDeviceSelect = document.getElementById("micDeviceSelect");
-  const speakerDeviceSelect = document.getElementById("speakerDeviceSelect");
-  let serverVoiceState = { enabled: false, state: "idle", muted: false };
+  /* ---------- Drag-and-Drop File Upload ---------- */
+  const dropZone = $("dropZone");
+  const fileInput = $("fileInput");
 
+  async function uploadFiles(files) {
+    for (const file of files) {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const b64 = String(reader.result || "").split(",")[1] || "";
+        const res = await fetch("/api/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: file.name, data: b64 }),
+        });
+        if (res.ok) {
+          const snap = await res.json();
+          renderDocs(snap.docs);
+          appendMessage("SYSTEM", `Loaded file: ${file.name}`);
+        } else {
+          appendMessage("SYSTEM", `Failed to load ${file.name}`);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  if (dropZone && fileInput) {
+    dropZone.onclick = () => fileInput.click();
+    fileInput.onchange = () => {
+      if (fileInput.files.length) uploadFiles(fileInput.files);
+      fileInput.value = "";
+    };
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+    });
+  }
+
+  /* ---------- Tasks & Routines Switcher ---------- */
+  let tasksViewMode = "routines"; // routines | tasks
+  if ($("tasksModeToggle")) {
+    $("tasksModeToggle").onclick = () => {
+      tasksViewMode = tasksViewMode === "routines" ? "tasks" : "routines";
+      if ($("tasksPanelTitle")) $("tasksPanelTitle").textContent = tasksViewMode.toUpperCase();
+      $("tasksModeToggle").textContent = tasksViewMode === "routines" ? "TASKS" : "ROUTINES";
+      if ($("routinesView")) $("routinesView").hidden = tasksViewMode !== "routines";
+      if ($("tasksView")) $("tasksView").hidden = tasksViewMode !== "tasks";
+    };
+  }
+
+  function formatTimeLeft(dueTs) {
+    const diffSec = dueTs * 1000 - Date.now();
+    if (diffSec <= 0) return "due now";
+    const diffMin = Math.round(diffSec / 60000);
+    if (diffMin < 60) return `in ${diffMin} min`;
+    const h = Math.floor(diffMin / 60);
+    return diffMin % 60 ? `in ${h}h ${diffMin % 60}m` : `in ${h}h`;
+  }
+
+  async function loadTasks() {
+    try {
+      const [remsRes, routsRes] = await Promise.all([
+        fetch("/api/reminders", { cache: "no-store" }),
+        fetch("/api/routines", { cache: "no-store" }),
+      ]);
+      const reminders = remsRes.ok ? ((await remsRes.json()).reminders || []) : [];
+      const routines = routsRes.ok ? ((await routsRes.json()).routines || []) : [];
+
+      if ($("tasksCountBadge")) $("tasksCountBadge").textContent = String(reminders.length + routines.length);
+
+      const morningOn = routines.some((r) => r.enabled && /morning brief/i.test(r.title));
+      if ($("morningBriefState")) $("morningBriefState").textContent = morningOn ? "ON" : "OFF";
+
+      const rList = $("remindersList");
+      if (rList) {
+        rList.innerHTML = "";
+        if (!reminders.length) {
+          rList.innerHTML = '<div class="tasks-empty">No background tasks yet.</div>';
+        } else {
+          reminders.forEach((r) => {
+            const item = document.createElement("div");
+            item.className = "task-item";
+            const info = document.createElement("div");
+            info.className = "task-info";
+            const msg = document.createElement("div");
+            msg.className = "task-msg";
+            msg.textContent = r.message;
+            const meta = document.createElement("div");
+            meta.className = "task-meta";
+            meta.textContent = `${formatTimeLeft(r.due_timestamp)} • ${r.due_at.substring(11, 16)}`;
+            info.append(msg, meta);
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "task-del-btn";
+            del.textContent = "×";
+            del.onclick = async () => {
+              await fetch(`/api/reminders?id=${r.id}`, { method: "DELETE" });
+              loadTasks();
+            };
+            item.append(info, del);
+            rList.appendChild(item);
+          });
+        }
+      }
+
+      const rtList = $("routinesList");
+      if (rtList) {
+        rtList.innerHTML = "";
+        if (!routines.length) {
+          rtList.innerHTML = '<div class="tasks-empty">No routines configured.</div>';
+        } else {
+          routines.forEach((rt) => {
+            const item = document.createElement("div");
+            item.className = "routine-item";
+            const info = document.createElement("div");
+            info.className = "routine-info";
+            const title = document.createElement("div");
+            title.className = "routine-title";
+            title.textContent = rt.title;
+            const meta = document.createElement("div");
+            meta.className = "routine-meta";
+            meta.textContent = `${rt.frequency} @ ${rt.time_str}`;
+            info.append(title, meta);
+
+            const actions = document.createElement("div");
+            actions.className = "routine-actions";
+            const toggleBtn = document.createElement("button");
+            toggleBtn.type = "button";
+            toggleBtn.className = `routine-toggle-btn ${rt.enabled ? "on" : ""}`;
+            toggleBtn.textContent = rt.enabled ? "ON" : "OFF";
+            toggleBtn.onclick = async () => {
+              await fetch("/api/routines", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: rt.id, action: "toggle" }),
+              });
+              loadTasks();
+            };
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "task-del-btn";
+            del.textContent = "×";
+            del.onclick = async () => {
+              await fetch(`/api/routines?id=${rt.id}`, { method: "DELETE" });
+              loadTasks();
+            };
+            actions.append(toggleBtn, del);
+            item.append(info, actions);
+            rtList.appendChild(item);
+          });
+        }
+      }
+    } catch (e) {}
+  }
+  setInterval(loadTasks, 10000);
+  loadTasks();
+
+  /* ---------- Server Voice Controls ---------- */
   function applyVoiceState(vs) {
     if (!vs) return;
     serverVoiceState = vs;
     speakEnabled = Boolean(vs.enabled);
 
-    if (speakToggleBtn) {
-      speakToggleBtn.setAttribute("aria-pressed", String(speakEnabled));
-      speakToggleBtn.textContent = speakEnabled ? (vs.muted ? "VOICE: MUTED" : "VOICE: LIVE") : "VOICE: OFF";
-      speakToggleBtn.classList.toggle("active", speakEnabled && !vs.muted);
+    if ($("statusVoice")) $("statusVoice").textContent = String(vs.tts_engine || "piper").toUpperCase();
+    if ($("speakToggleBtn")) {
+      $("speakToggleBtn").setAttribute("aria-pressed", String(speakEnabled));
+      $("speakToggleBtn").textContent = speakEnabled ? (vs.muted ? "VOICE: MUTED" : "VOICE: LIVE") : "VOICE: OFF";
+      $("speakToggleBtn").classList.toggle("active", speakEnabled && !vs.muted);
     }
-    if (muteBtn) {
-      muteBtn.setAttribute("aria-pressed", String(Boolean(vs.muted)));
-      muteBtn.textContent = vs.muted ? "MUTED" : "MUTE";
-      muteBtn.classList.toggle("active", Boolean(vs.muted));
-    }
-    if (micBtn) {
+    if ($("micBtn")) {
       const listening = vs.state === "listening";
-      micBtn.classList.toggle("active", listening);
-      micBtn.setAttribute("aria-pressed", String(listening));
+      $("micBtn").classList.toggle("active", listening);
+      $("micBtn").textContent = listening ? "MIC ACTIVE" : "MIC";
     }
+    if ($("muteBtn")) {
+      $("muteBtn").classList.toggle("active", Boolean(vs.muted));
+      $("muteBtn").textContent = vs.muted ? "MIC MUTED" : "MUTE";
+    }
+    if ($("footerMicDot") && $("footerMicText")) {
+      $("footerMicDot").className = `dot ${vs.muted ? "muted" : speakEnabled ? "live" : ""}`;
+      $("footerMicText").textContent = vs.muted ? "MUTED" : speakEnabled ? "LIVE" : "OFF";
+    }
+    if ($("wakeWordState")) {
+      wakeWordOn = Boolean(vs.enabled && !pttMode);
+      $("wakeWordState").textContent = wakeWordOn ? "ON" : "OFF";
+    }
+    if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
+
     if (!isBusy) {
       const mapped = String(vs.state || "idle").toUpperCase();
-      if (["IDLE", "LISTENING", "THINKING", "SPEAKING", "MUTED"].includes(mapped)) {
-        setState(mapped);
-      }
-      if (stopBtn) {
-        stopBtn.disabled = vs.state !== "speaking";
-      }
+      if (["IDLE", "LISTENING", "THINKING", "SPEAKING", "MUTED"].includes(mapped)) setState(mapped);
+      if ($("stopBtn")) $("stopBtn").disabled = vs.state !== "speaking";
     }
   }
 
@@ -447,221 +727,399 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (res.ok) {
-        applyVoiceState(await res.json());
-      }
+      if (res.ok) applyVoiceState(await res.json());
     } catch (e) {}
   }
 
   async function pollVoiceState() {
     try {
       const res = await fetch("/api/voice/state", { cache: "no-store" });
-      if (res.ok) {
-        applyVoiceState(await res.json());
-      }
+      if (res.ok) applyVoiceState(await res.json());
     } catch (e) {}
   }
+  setInterval(pollVoiceState, 1000);
+  pollVoiceState();
 
+  if ($("speakToggleBtn")) $("speakToggleBtn").onclick = () => sendVoiceAction({ action: "toggle" });
+  if ($("micBtn")) $("micBtn").onclick = () => sendVoiceAction({ action: "listen_once" });
+  if ($("muteBtn")) $("muteBtn").onclick = () => sendVoiceAction({ action: "toggle_mute" });
+  if ($("stopBtn")) {
+    $("stopBtn").onclick = () => {
+      if (streamAbort) streamAbort.abort();
+      sendVoiceAction({ action: "stop" });
+      setState("IDLE");
+    };
+  }
+
+  /* ---------- Menus (Setup & Controls) ---------- */
+  function closeAllMenus() {
+    if ($("setupMenu")) $("setupMenu").hidden = true;
+    if ($("controlsMenu")) $("controlsMenu").hidden = true;
+    if ($("setupBtn")) $("setupBtn").setAttribute("aria-expanded", "false");
+    if ($("controlsBtn")) $("controlsBtn").setAttribute("aria-expanded", "false");
+  }
+
+  if ($("setupBtn")) {
+    $("setupBtn").onclick = (e) => {
+      e.stopPropagation();
+      const open = $("setupMenu").hidden;
+      closeAllMenus();
+      $("setupMenu").hidden = !open;
+      $("setupBtn").setAttribute("aria-expanded", String(open));
+    };
+  }
+  if ($("controlsBtn")) {
+    $("controlsBtn").onclick = (e) => {
+      e.stopPropagation();
+      const open = $("controlsMenu").hidden;
+      closeAllMenus();
+      $("controlsMenu").hidden = !open;
+      $("controlsBtn").setAttribute("aria-expanded", String(open));
+    };
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".menu-anchor")) closeAllMenus();
+  });
+
+  if ($("menuWakeWordBtn")) {
+    $("menuWakeWordBtn").onclick = () => {
+      pttMode = false;
+      localStorage.setItem("kai-hud-ptt", "off");
+      sendVoiceAction({ action: "toggle" });
+      closeAllMenus();
+    };
+  }
+  if ($("menuPttBtn")) {
+    $("menuPttBtn").onclick = () => {
+      pttMode = !pttMode;
+      localStorage.setItem("kai-hud-ptt", pttMode ? "on" : "off");
+      if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
+      appendMessage("SYSTEM", `Push-to-talk ${pttMode ? "enabled (use MIC button)" : "disabled"}.`);
+      closeAllMenus();
+    };
+  }
+  if ($("menuHudModeBtn")) {
+    if ($("hudModeState")) $("hudModeState").textContent = hudVisualMode === "reactor" ? "REACTOR CORE" : "HOLO CORE";
+    $("menuHudModeBtn").onclick = () => {
+      hudVisualMode = hudVisualMode === "holo" ? "reactor" : "holo";
+      localStorage.setItem("kai-hud-visual", hudVisualMode);
+      if ($("hudModeState")) $("hudModeState").textContent = hudVisualMode === "reactor" ? "REACTOR CORE" : "HOLO CORE";
+      appendMessage("SYSTEM", `HUD switched to ${hudVisualMode === "reactor" ? "reactor core" : "holographic sphere"}.`);
+      closeAllMenus();
+    };
+  }
+  if ($("menuMorningBriefBtn")) {
+    $("menuMorningBriefBtn").onclick = async () => {
+      closeAllMenus();
+      const res = await fetch("/api/routines");
+      const list = res.ok ? ((await res.json()).routines || []) : [];
+      const existing = list.find((r) => /morning brief/i.test(r.title));
+      if (existing) {
+        await fetch("/api/routines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: existing.id, action: "toggle" }),
+        });
+      } else {
+        await fetch("/api/routines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "Morning Brief", time: "08:30", frequency: "daily" }),
+        });
+      }
+      loadTasks();
+    };
+  }
+  if ($("createShortcutBtn")) {
+    $("createShortcutBtn").onclick = async () => {
+      closeAllMenus();
+      const res = await fetch("/api/shortcut", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      appendMessage("SYSTEM", data.message || data.error || "Shortcut request finished.");
+    };
+  }
+
+  /* ---------- Modals & Color Wheel ---------- */
+  function openModal(viewName) {
+    closeAllMenus();
+    if (!$("hudModalBackdrop")) return;
+    $("hudModalBackdrop").hidden = false;
+    ["modalCustomise", "modalAudio", "modalMemory", "modalEngine"].forEach((id) => {
+      if ($(id)) $(id).hidden = true;
+    });
+    if (viewName === "customise") {
+      $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> CUSTOMISE ASSISTANT';
+      $("modalCustomise").hidden = false;
+      $("custName").value = cachedState.name || "KAI";
+      $("custRole").value = cachedState.role || "";
+      $("custTtsEngine").value = serverVoiceState.tts_engine || "piper";
+      $("custTtsVoice").value = serverVoiceState.tts_voice || "";
+      drawColorWheel();
+    } else if (viewName === "audio") {
+      $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> AUDIO DEVICES';
+      $("modalAudio").hidden = false;
+      loadAudioDevices();
+    } else if (viewName === "memory") {
+      $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> LONG-TERM MEMORY';
+      $("modalMemory").hidden = false;
+      renderMemoryModal(cachedState.memories || []);
+    } else if (viewName === "engine") {
+      $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> ENGINE &amp; PROVIDERS';
+      $("modalEngine").hidden = false;
+      loadEngineModels();
+    }
+  }
+
+  function closeModal() {
+    if ($("hudModalBackdrop")) $("hudModalBackdrop").hidden = true;
+  }
+  if ($("hudModalClose")) $("hudModalClose").onclick = closeModal;
+  if ($("custCancelBtn")) $("custCancelBtn").onclick = closeModal;
+  if ($("audioDoneBtn")) $("audioDoneBtn").onclick = closeModal;
+  if ($("hudModalBackdrop")) {
+    $("hudModalBackdrop").onclick = (e) => {
+      if (e.target === $("hudModalBackdrop")) closeModal();
+    };
+  }
+  document.querySelectorAll("[data-modal]").forEach((btn) => {
+    btn.onclick = () => openModal(btn.getAttribute("data-modal"));
+  });
+
+  // Color Wheel Canvas
+  function drawColorWheel() {
+    const c = $("colorWheelCanvas");
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    const cx = c.width / 2;
+    const cy = c.height / 2;
+    const outerR = cx - 4;
+    const innerR = outerR - 18;
+    ctx.clearRect(0, 0, c.width, c.height);
+    for (let deg = 0; deg < 360; deg++) {
+      const a1 = ((deg - 1) * Math.PI) / 180;
+      const a2 = ((deg + 1) * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, a1, a2);
+      ctx.arc(cx, cy, innerR, a2, a1, true);
+      ctx.closePath();
+      ctx.fillStyle = `hsl(${deg}, 100%, 50%)`;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR - 6, 0, Math.PI * 2);
+    ctx.fillStyle = $("custColorHex").value || "#00d4ff";
+    ctx.fill();
+  }
+
+  function hslToHex(h) {
+    const f = (n) => {
+      const k = (n + h / 30) % 12;
+      const color = 0.5 - 0.5 * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+      return Math.round(255 * color).toString(16).padStart(2, "0");
+    };
+    return `#${f(0)}${f(8)}${f(4)}`;
+  }
+
+  if ($("colorWheelCanvas")) {
+    let dragging = false;
+    const pick = (e) => {
+      const rect = $("colorWheelCanvas").getBoundingClientRect();
+      const dx = e.clientX - rect.left - rect.width / 2;
+      const dy = e.clientY - rect.top - rect.height / 2;
+      let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (deg < 0) deg += 360;
+      const hex = hslToHex(deg);
+      applyAccentColor(hex);
+      drawColorWheel();
+    };
+    $("colorWheelCanvas").addEventListener("mousedown", (e) => { dragging = true; pick(e); });
+    window.addEventListener("mousemove", (e) => { if (dragging) pick(e); });
+    window.addEventListener("mouseup", () => { dragging = false; });
+  }
+  if ($("custColorDefault")) {
+    $("custColorDefault").onclick = () => { applyAccentColor("#00d4ff"); drawColorWheel(); };
+  }
+  if ($("custColorHex")) {
+    $("custColorHex").oninput = () => {
+      if (/^#[0-9a-f]{6}$/i.test($("custColorHex").value)) {
+        applyAccentColor($("custColorHex").value);
+        drawColorWheel();
+      }
+    };
+  }
+  if ($("custApplyBtn")) {
+    $("custApplyBtn").onclick = async () => {
+      await fetch("/api/persona", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: $("custName").value.trim() || "KAI",
+          role: $("custRole").value.trim() || cachedState.role || "personal AI assistant",
+          tone: cachedState.tone || "",
+          instructions: cachedState.instructions || "",
+        }),
+      });
+      await sendVoiceAction({
+        action: "set_settings",
+        tts_engine: $("custTtsEngine").value,
+        tts_voice: $("custTtsVoice").value.trim(),
+      });
+      await loadState(false);
+      closeModal();
+    };
+  }
+
+  // Audio Devices Modal
   async function loadAudioDevices() {
     try {
       const res = await fetch("/api/voice/devices", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (micDeviceSelect) {
-        micDeviceSelect.innerHTML = '<option value="">Default Mic</option>';
+      if ($("micDeviceSelect")) {
+        $("micDeviceSelect").innerHTML = '<option value="">Default Mic</option>';
         (data.inputs || []).forEach((d) => {
           const opt = document.createElement("option");
           opt.value = String(d.index);
           opt.textContent = d.name + (d.default ? " (Default)" : "");
           if (String(d.index) === String(serverVoiceState.mic_device || "")) opt.selected = true;
-          micDeviceSelect.appendChild(opt);
+          $("micDeviceSelect").appendChild(opt);
         });
       }
-      if (speakerDeviceSelect) {
-        speakerDeviceSelect.innerHTML = '<option value="">Default Speaker</option>';
+      if ($("speakerDeviceSelect")) {
+        $("speakerDeviceSelect").innerHTML = '<option value="">Default Speaker</option>';
         (data.outputs || []).forEach((d) => {
           const opt = document.createElement("option");
           opt.value = String(d.index);
           opt.textContent = d.name + (d.default ? " (Default)" : "");
           if (String(d.index) === String(serverVoiceState.speaker_device || "")) opt.selected = true;
-          speakerDeviceSelect.appendChild(opt);
+          $("speakerDeviceSelect").appendChild(opt);
         });
       }
     } catch (e) {}
   }
+  if ($("audioRefreshBtn")) $("audioRefreshBtn").onclick = loadAudioDevices;
+  if ($("micDeviceSelect")) $("micDeviceSelect").onchange = () => sendVoiceAction({ action: "set_devices", mic_device: $("micDeviceSelect").value });
+  if ($("speakerDeviceSelect")) $("speakerDeviceSelect").onchange = () => sendVoiceAction({ action: "set_devices", speaker_device: $("speakerDeviceSelect").value });
 
-  if (micBtn) {
-    micBtn.onclick = () => sendVoiceAction({ action: "listen_once" });
+  // Memory Modal
+  function renderMemoryModal(facts) {
+    const list = $("memoryModalList");
+    if (!list) return;
+    list.innerHTML = "";
+    if (!facts.length) {
+      list.innerHTML = '<div class="tasks-empty">No stored memories yet.</div>';
+      return;
+    }
+    facts.forEach((f, idx) => {
+      const item = document.createElement("div");
+      item.className = "task-item";
+      const txt = document.createElement("div");
+      txt.className = "task-msg";
+      txt.style.whiteSpace = "normal";
+      txt.textContent = f;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "task-del-btn";
+      del.textContent = "×";
+      del.onclick = async () => {
+        const res = await fetch("/api/memory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "remove", index: idx + 1 }),
+        });
+        if (res.ok) {
+          const snap = await res.json();
+          cachedState = snap;
+          renderMemoryModal(snap.memories || []);
+        }
+      };
+      item.append(txt, del);
+      list.appendChild(item);
+    });
   }
-  if (muteBtn) {
-    muteBtn.onclick = () => sendVoiceAction({ action: "toggle_mute" });
-  }
-  if (audioCfgBtn && audioDeviceDrawer) {
-    audioCfgBtn.onclick = () => {
-      const open = audioDeviceDrawer.hidden;
-      audioDeviceDrawer.hidden = !open;
-      audioCfgBtn.setAttribute("aria-expanded", String(open));
-      if (open) loadAudioDevices();
+  if ($("memoryAddBtn")) {
+    $("memoryAddBtn").onclick = async () => {
+      const val = ($("memoryAddInput").value || "").trim();
+      if (!val) return;
+      const res = await fetch("/api/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "add", text: val }),
+      });
+      if (res.ok) {
+        $("memoryAddInput").value = "";
+        const snap = await res.json();
+        cachedState = snap;
+        renderMemoryModal(snap.memories || []);
+      }
     };
   }
-  if (micDeviceSelect) {
-    micDeviceSelect.onchange = () => sendVoiceAction({ action: "set_devices", mic_device: micDeviceSelect.value });
-  }
-  if (speakerDeviceSelect) {
-    speakerDeviceSelect.onchange = () => sendVoiceAction({ action: "set_devices", speaker_device: speakerDeviceSelect.value });
+
+  // Engine & Providers Modal
+  async function loadEngineModels() {
+    const list = $("engineModelsList");
+    if (!list) return;
+    list.innerHTML = '<div class="tasks-empty">Loading models...</div>';
+    try {
+      const res = await fetch("/api/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      list.innerHTML = "";
+      (data.choices || []).forEach((c) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `dropdown-item ${c.active ? "primary" : ""}`;
+        btn.textContent = `${c.provider.toUpperCase()} — ${c.model}${c.active ? " (ACTIVE)" : ""}`;
+        btn.onclick = async () => {
+          const r = await fetch("/api/model", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ provider: c.provider, model: c.model }),
+          });
+          if (r.ok) {
+            await loadState(false);
+            closeModal();
+          }
+        };
+        list.appendChild(btn);
+      });
+    } catch (e) {
+      list.innerHTML = '<div class="tasks-empty">Could not load models.</div>';
+    }
   }
 
+  /* ---------- Keyboard Shortcuts ---------- */
   window.addEventListener("keydown", (e) => {
-    if (e.key === "F4") {
+    if (e.key === "F11") {
+      e.preventDefault();
+      toggleFullscreen();
+    } else if (e.key === "F4") {
       e.preventDefault();
       sendVoiceAction({ action: "toggle_mute" });
     } else if (e.key === "Escape") {
+      if ($("hudModalBackdrop") && !$("hudModalBackdrop").hidden) {
+        closeModal();
+        return;
+      }
       sendVoiceAction({ action: "stop" });
       if (streamAbort) streamAbort.abort();
     }
   });
 
-  setInterval(pollVoiceState, 1000);
-  pollVoiceState();
-
-  /* ---------- Initial State Load (/api/state) ---------- */
-  async function loadState() {
-    try {
-      const res = await fetch("/api/state");
-      if (!res.ok) return;
-      const state = await res.json();
-
-      if (footerModel) {
-        footerModel.textContent = `${state.model || "UNKNOWN"} // ${state.provider || "LOCAL"}`;
-      }
-
-      if (toolsFlagDot && toolsFlagText) {
-        const on = Boolean(state.tools);
-        toolsFlagDot.classList.toggle("on", on);
-        toolsFlagText.textContent = on ? "ON" : "OFF";
-      }
-
-      if (desktopFlagDot && desktopFlagText) {
-        const dt = Boolean(state.desktop_control);
-        desktopFlagDot.classList.toggle("on", dt);
-        desktopFlagText.textContent = dt ? "ON" : "OFF";
-      }
-
-      // Load initial chat history
-      if (Array.isArray(state.history) && state.history.length > 0) {
-        state.history.forEach((m) => {
-          appendMessage(m.role === "assistant" ? "KAI" : "YOU", m.content);
-        });
-      }
-    } catch (e) {
-      console.warn("Could not fetch KAI state:", e);
-    }
-  }
-
-  loadState();
-
-  /* ---------- Chat Logging Helpers ---------- */
-  function formatTime() {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
-  }
-
-  function appendMessage(sender, text) {
-    if (!chatLog) return null;
-    const msg = document.createElement("div");
-    msg.className = `chat-msg ${sender.toLowerCase() === "kai" ? "kai" : sender.toLowerCase() === "you" ? "user" : "system"}`;
-
-    const meta = document.createElement("div");
-    meta.className = "msg-meta";
-
-    const sSpan = document.createElement("span");
-    sSpan.className = "msg-sender";
-    sSpan.textContent = `[${sender.toUpperCase()}]`;
-
-    const tSpan = document.createElement("span");
-    tSpan.className = "msg-time";
-    tSpan.textContent = formatTime();
-
-    meta.append(sSpan, tSpan);
-
-    const body = document.createElement("div");
-    body.className = "msg-body";
-    body.textContent = text;
-
-    msg.append(meta, body);
-    chatLog.appendChild(msg);
-    chatLog.scrollTop = chatLog.scrollHeight;
-    return body;
-  }
-
-  function appendApprovalCard(ev) {
-    if (!chatLog) return;
-    const card = document.createElement("div");
-    card.className = "chat-msg system";
-    card.style.borderColor = "var(--accent-warn)";
-
-    const meta = document.createElement("div");
-    meta.className = "msg-meta";
-    meta.innerHTML = `<span class="msg-sender" style="color:var(--accent-warn)">[APPROVAL REQUIRED]</span><span class="msg-time">${formatTime()}</span>`;
-
-    const body = document.createElement("div");
-    body.className = "msg-body";
-    body.textContent = ev.message;
-
-    const btnRow = document.createElement("div");
-    btnRow.style.display = "flex";
-    btnRow.style.gap = "8px";
-    btnRow.style.marginTop = "8px";
-
-    const yesBtn = document.createElement("button");
-    yesBtn.className = "hud-btn primary";
-    yesBtn.textContent = "ALLOW";
-
-    const noBtn = document.createElement("button");
-    noBtn.className = "hud-btn danger";
-    noBtn.textContent = "DENY";
-
-    const answer = async (allow) => {
-      yesBtn.disabled = noBtn.disabled = true;
-      body.textContent += allow ? "\n[DECISION: ALLOWED]" : "\n[DECISION: DENIED]";
-      try {
-        await fetch("/api/confirm", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: ev.id, allow }),
-        });
-      } catch (e) {}
-    };
-
-    yesBtn.onclick = () => answer(true);
-    noBtn.onclick = () => answer(false);
-
-    btnRow.append(yesBtn, noBtn);
-    card.append(meta, body, btnRow);
-    chatLog.appendChild(card);
-    chatLog.scrollTop = chatLog.scrollHeight;
-  }
-
-  if (clearLogBtn) {
-    clearLogBtn.onclick = () => {
-      if (chatLog) {
-        chatLog.innerHTML = "";
-        appendMessage("SYSTEM", "Communications buffer cleared.");
-      }
-    };
-  }
-
-  if (speakToggleBtn) {
-    speakToggleBtn.onclick = () => sendVoiceAction({ action: "toggle" });
-  }
-
-  // Auto-resize input & Enter key
+  /* ---------- Chat Streaming (/api/chat) ---------- */
+  const cmdInput = $("cmdInput");
   if (cmdInput) {
     cmdInput.addEventListener("input", () => {
       cmdInput.style.height = "auto";
-      cmdInput.style.height = Math.min(90, cmdInput.scrollHeight) + "px";
+      cmdInput.style.height = Math.min(70, cmdInput.scrollHeight) + "px";
     });
-
     cmdInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
@@ -669,12 +1127,8 @@
       }
     });
   }
+  if ($("sendBtn")) $("sendBtn").onclick = sendMessage;
 
-  if (sendBtn) {
-    sendBtn.onclick = sendMessage;
-  }
-
-  /* ---------- Transmit Message (/api/chat) ---------- */
   async function sendMessage() {
     if (!cmdInput || isBusy) return;
     const text = cmdInput.value.trim();
@@ -682,22 +1136,15 @@
 
     cmdInput.value = "";
     cmdInput.style.height = "auto";
-
     appendMessage("YOU", text);
 
     isBusy = true;
     setState("THINKING");
-    if (stopBtn) stopBtn.disabled = false;
-    if (sendBtn) sendBtn.disabled = true;
-
+    if ($("stopBtn")) $("stopBtn").disabled = false;
+    if ($("sendBtn")) $("sendBtn").disabled = true;
     streamAbort = new AbortController();
 
-    const replyBody = appendMessage("KAI", "");
-    const dots = document.createElement("span");
-    dots.className = "thinking-dots";
-    dots.append(document.createElement("span"), document.createElement("span"), document.createElement("span"));
-    replyBody.appendChild(dots);
-
+    const replyBody = appendMessage("KAI", "...");
     let firstToken = true;
     let fullReply = "";
 
@@ -708,12 +1155,10 @@
         body: JSON.stringify({ message: text }),
         signal: streamAbort.signal,
       });
-
       if (!res.ok) {
         replyBody.textContent = `[Error: HTTP ${res.status}]`;
         return;
       }
-
       const reader = res.body.getReader();
       const dec = new TextDecoder("utf-8");
       let pending = "";
@@ -721,17 +1166,13 @@
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-
         pending += dec.decode(value, { stream: true });
         let cut;
-
         while ((cut = pending.indexOf("\n\n")) >= 0) {
           const line = pending.slice(0, cut);
           pending = pending.slice(cut + 2);
           if (!line.startsWith("data: ")) continue;
-
           const ev = JSON.parse(line.slice(6));
-
           if (ev.type === "token") {
             if (firstToken) {
               firstToken = false;
@@ -740,200 +1181,34 @@
             }
             fullReply += ev.text;
             replyBody.textContent = fullReply;
-            chatLog.scrollTop = chatLog.scrollHeight;
+            if ($("chatLog")) $("chatLog").scrollTop = $("chatLog").scrollHeight;
           } else if (ev.type === "event") {
-            // Background tool progress event
-            if (orbLabel) orbLabel.textContent = `CORE // ${ev.text.toUpperCase()}`;
+            if ($("orbLabel")) $("orbLabel").textContent = ev.text.toUpperCase();
           } else if (ev.type === "confirm") {
             appendApprovalCard(ev);
           } else if (ev.type === "done") {
-            if (firstToken) {
-              replyBody.textContent = ev.reply || "";
-            }
+            if (firstToken) replyBody.textContent = ev.reply || "";
             playJarvisChime();
-            if (speakEnabled) {
-              speakText(ev.reply || fullReply);
-            }
           } else if (ev.type === "error") {
             replyBody.textContent += `\n[Error: ${ev.text}]`;
           }
         }
       }
     } catch (e) {
-      if (e.name === "AbortError") {
-        replyBody.textContent += " [Transmission Aborted]";
-      } else {
-        replyBody.textContent = `[Network Error: ${e.message}]`;
-      }
+      if (e.name === "AbortError") replyBody.textContent += " [Aborted]";
+      else replyBody.textContent = `[Network Error: ${e.message}]`;
     } finally {
       isBusy = false;
       streamAbort = null;
-      if (!speakEnabled || !window.speechSynthesis || !window.speechSynthesis.speaking) {
-        setState("IDLE");
-      }
-      if (stopBtn) stopBtn.disabled = true;
-      if (sendBtn) sendBtn.disabled = false;
+      setState(serverVoiceState.muted ? "MUTED" : "IDLE");
+      if ($("stopBtn")) $("stopBtn").disabled = true;
+      if ($("sendBtn")) $("sendBtn").disabled = false;
       if (cmdInput) cmdInput.focus();
       loadTasks();
     }
   }
 
-  if (stopBtn) {
-    stopBtn.onclick = () => {
-      if (streamAbort) {
-        streamAbort.abort();
-      }
-      sendVoiceAction({ action: "stop" });
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-      setState("IDLE");
-    };
-  }
-
-  /* ---------- Tasks & Routines Manager ---------- */
-  const remindersList = document.getElementById("remindersList");
-  const routinesList = document.getElementById("routinesList");
-  const tasksCountBadge = document.getElementById("tasksCountBadge");
-
-  function formatTimeLeft(dueTimestamp) {
-    const diffSec = (dueTimestamp * 1000) - Date.now();
-    if (diffSec <= 0) return "due now";
-    const diffMin = Math.round(diffSec / 60000);
-    if (diffMin < 60) return `in ${diffMin} min`;
-    const hours = Math.floor(diffMin / 60);
-    const mins = diffMin % 60;
-    if (hours < 24) return mins ? `in ${hours}h ${mins}m` : `in ${hours}h`;
-    const days = Math.floor(hours / 24);
-    return `in ${days}d`;
-  }
-
-  async function loadTasks() {
-    try {
-      const [remsRes, routsRes] = await Promise.all([
-        fetch("/api/reminders", { cache: "no-store" }),
-        fetch("/api/routines", { cache: "no-store" }),
-      ]);
-      const remsData = remsRes.ok ? await remsRes.json() : { reminders: [] };
-      const routsData = routsRes.ok ? await routsRes.json() : { routines: [] };
-
-      const reminders = remsData.reminders || [];
-      const routines = routsData.routines || [];
-
-      if (tasksCountBadge) {
-        tasksCountBadge.textContent = String(reminders.length + routines.length);
-      }
-
-      // Render Reminders
-      if (remindersList) {
-        remindersList.innerHTML = "";
-        if (reminders.length === 0) {
-          remindersList.innerHTML = '<div class="tasks-empty">No active reminders</div>';
-        } else {
-          reminders.forEach((r) => {
-            const item = document.createElement("div");
-            item.className = "task-item";
-
-            const info = document.createElement("div");
-            info.className = "task-info";
-
-            const msg = document.createElement("div");
-            msg.className = "task-msg";
-            msg.textContent = r.message;
-
-            const meta = document.createElement("div");
-            meta.className = "task-meta";
-            meta.textContent = `${formatTimeLeft(r.due_timestamp)} • ${r.due_at.substring(11, 16)}`;
-
-            info.appendChild(msg);
-            info.appendChild(meta);
-
-            const delBtn = document.createElement("button");
-            delBtn.className = "task-del-btn";
-            delBtn.textContent = "×";
-            delBtn.title = "Delete reminder";
-            delBtn.onclick = async (e) => {
-              e.stopPropagation();
-              await fetch(`/api/reminders?id=${r.id}`, { method: "DELETE" });
-              loadTasks();
-            };
-
-            item.appendChild(info);
-            item.appendChild(delBtn);
-            remindersList.appendChild(item);
-          });
-        }
-      }
-
-      // Render Routines
-      if (routinesList) {
-        routinesList.innerHTML = "";
-        if (routines.length === 0) {
-          routinesList.innerHTML = '<div class="tasks-empty">No routines configured</div>';
-        } else {
-          routines.forEach((rt) => {
-            const item = document.createElement("div");
-            item.className = "routine-item";
-
-            const info = document.createElement("div");
-            info.className = "routine-info";
-
-            const title = document.createElement("div");
-            title.className = "routine-title";
-            title.textContent = rt.title;
-
-            const meta = document.createElement("div");
-            meta.className = "routine-meta";
-            meta.textContent = `${rt.frequency} @ ${rt.time_str}`;
-
-            info.appendChild(title);
-            info.appendChild(meta);
-
-            const actions = document.createElement("div");
-            actions.className = "routine-actions";
-
-            const toggleBtn = document.createElement("button");
-            toggleBtn.className = `routine-toggle-btn ${rt.enabled ? "on" : ""}`;
-            toggleBtn.textContent = rt.enabled ? "ON" : "OFF";
-            toggleBtn.title = rt.enabled ? "Disable routine" : "Enable routine";
-            toggleBtn.onclick = async (e) => {
-              e.stopPropagation();
-              await fetch("/api/routines", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id: rt.id, action: "toggle" }),
-              });
-              loadTasks();
-            };
-
-            const delBtn = document.createElement("button");
-            delBtn.className = "task-del-btn";
-            delBtn.textContent = "×";
-            delBtn.title = "Delete routine";
-            delBtn.onclick = async (e) => {
-              e.stopPropagation();
-              await fetch(`/api/routines?id=${rt.id}`, { method: "DELETE" });
-              loadTasks();
-            };
-
-            actions.appendChild(toggleBtn);
-            actions.appendChild(delBtn);
-
-            item.appendChild(info);
-            item.appendChild(actions);
-            routinesList.appendChild(item);
-          });
-        }
-      }
-    } catch (e) {
-      console.warn("Could not load tasks:", e);
-    }
-  }
-
-  setInterval(loadTasks, 10000);
-  loadTasks();
-
-  /* ---------- Notification Delivery & Audio Chime ---------- */
+  /* ---------- Notification Polling ---------- */
   const seenNotificationIds = new Set();
   let initialNotificationsLoaded = false;
 
@@ -941,42 +1216,34 @@
     try {
       const res = await fetch("/api/notifications", { cache: "no-store" });
       if (!res.ok) return;
-      const data = await res.json();
-      const notifs = data.notifications || [];
-
-      let hasNewFired = false;
+      const notifs = ((await res.json()).notifications) || [];
+      let chime = false;
 
       for (const n of notifs) {
         if (!seenNotificationIds.has(n.id)) {
           seenNotificationIds.add(n.id);
           if (n.type === "voice_transcript") {
-            if (initialNotificationsLoaded) {
-              appendMessage(n.role === "user" ? "YOU" : "KAI", n.text);
-            }
+            if (initialNotificationsLoaded) appendMessage(n.role === "user" ? "YOU" : "KAI", n.text);
             continue;
           }
           if (initialNotificationsLoaded || n.status === "missed") {
             if (n.status === "fired") {
               appendMessage("KAI", `🔔 [REMINDER] ${n.message}`);
-              hasNewFired = true;
+              chime = true;
             } else if (n.status === "missed") {
               appendMessage("SYSTEM", `⚠️ ${n.text}`);
-              hasNewFired = true;
+              chime = true;
             }
           }
         }
       }
-
-      if (hasNewFired) {
+      if (chime) {
         playJarvisChime();
         loadTasks();
       }
       initialNotificationsLoaded = true;
-    } catch (e) {
-      console.warn("Error polling notifications:", e);
-    }
+    } catch (e) {}
   }
-
   setInterval(pollNotifications, 2500);
   pollNotifications();
 })();
