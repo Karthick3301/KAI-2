@@ -22,6 +22,14 @@ from voice import (
 )
 from voice.audio import EnergyVAD, parse_device_setting
 from voice.stt import FasterWhisperSTT
+from voice.tts import (
+    EdgeTTS,
+    LegacyTTS,
+    PiperTTS,
+    SentenceBuffer,
+    clean_text_for_speech,
+    create_tts_engine,
+)
 
 
 def make_config(**env):
@@ -230,6 +238,71 @@ class VADAndSTTTests(unittest.TestCase):
             res = stt.transcribe(np.zeros(1600, dtype=np.float32))
         self.assertEqual(res, "")
         self.assertIn("pip install faster-whisper", buf.getvalue())
+
+
+class TTSTests(unittest.TestCase):
+    def test_clean_text_for_speech_strips_markdown_code_urls_and_emoji(self):
+        raw = (
+            "## Summary 🚀\n"
+            "Here is **bold** and *italic* text with `inline_var`.\n"
+            "```python\nprint('secret code')\n```\n"
+            "Visit [the docs](https://example.com/docs) or https://kai.local for info ✅."
+        )
+        cleaned = clean_text_for_speech(raw)
+        self.assertNotIn("```", cleaned)
+        self.assertNotIn("print('secret code')", cleaned)
+        self.assertIn("I put the code on screen.", cleaned)
+        self.assertNotIn("https://", cleaned)
+        self.assertNotIn("**", cleaned)
+        self.assertNotIn("🚀", cleaned)
+        self.assertNotIn("✅", cleaned)
+        self.assertIn("Summary", cleaned)
+        self.assertIn("the docs", cleaned)
+
+    def test_sentence_buffer_streams_sentences_early(self):
+        buf = SentenceBuffer()
+        out = []
+        for tok in ["Hello ", "there. ", "How ", "are you? ", "Final bit"]:
+            out.extend(buf.feed(tok))
+        out.extend(buf.flush())
+        self.assertEqual(out, ["Hello there.", "How are you?", "Final bit"])
+
+    def test_missing_piper_prints_clear_message_without_crashing(self):
+        import io
+        from contextlib import redirect_stdout
+        import voice.tts as tts_mod
+
+        tts_mod._MISSING_PIPER_WARNED = False
+        tts = PiperTTS()
+        buf = io.StringIO()
+        with mock.patch.dict("sys.modules", {"piper": None, "piper.voice": None}), redirect_stdout(buf):
+            audio, sr = tts.synthesize("Hello world")
+        self.assertEqual(audio, b"")
+        self.assertIn("pip install piper-tts", buf.getvalue())
+
+    def test_missing_edge_tts_prints_clear_message_without_crashing(self):
+        import io
+        from contextlib import redirect_stdout
+        import voice.tts as tts_mod
+
+        tts_mod._MISSING_EDGE_WARNED = False
+        tts = EdgeTTS()
+        buf = io.StringIO()
+        with mock.patch.dict("sys.modules", {"edge_tts": None}), redirect_stdout(buf):
+            audio, sr = tts.synthesize("Hello world")
+        self.assertEqual(audio, b"")
+        self.assertIn("pip install edge-tts", buf.getvalue())
+
+    def test_create_tts_engine_selects_expected_backend(self):
+        self.assertIsInstance(create_tts_engine("piper"), PiperTTS)
+        self.assertIsInstance(create_tts_engine("edge"), EdgeTTS)
+        self.assertIsInstance(create_tts_engine("legacy"), LegacyTTS)
+
+    def test_legacy_tts_reuses_voice_legacy(self):
+        tts = LegacyTTS()
+        with mock.patch("voice.legacy.speak_response") as mock_speak:
+            tts.speak("Hello **world** 🚀")
+        mock_speak.assert_called_once_with("Hello world")
 
 
 if __name__ == "__main__":
