@@ -621,5 +621,39 @@ class SavedChatTests(unittest.TestCase):
         self.assertFalse(self.store.meta_path(chat_id).exists())
 
 
+class OpenUrlTests(ServerCase):
+    def test_open_url_accepts_https_and_http(self):
+        from unittest.mock import patch
+
+        with patch("web_server.webbrowser.open", return_value=True) as mock_open:
+            resp, raw = self.request("POST", "/api/open-url", {"url": "https://en.wikipedia.org/wiki/Dhanush"})
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(json.loads(raw)["ok"])
+            mock_open.assert_called_once_with("https://en.wikipedia.org/wiki/Dhanush", new=2)
+
+        with patch("web_server.webbrowser.open", return_value=True) as mock_open:
+            resp, raw = self.request("POST", "/api/open-url", {"url": "http://localhost:8000/hud"})
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(json.loads(raw)["ok"])
+            mock_open.assert_called_once_with("http://localhost:8000/hud", new=2)
+
+    def test_open_url_rejects_unsafe_and_empty(self):
+        from unittest.mock import patch
+
+        bad_urls = [
+            "javascript:alert(1)",
+            "file:///C:/Windows/System32/calc.exe",
+            "data:text/html,<script>alert(1)</script>",
+            "",
+            "   ",
+            None,
+        ]
+        with patch("web_server.webbrowser.open") as mock_open:
+            for bad in bad_urls:
+                resp, _ = self.request("POST", "/api/open-url", {"url": bad})
+                self.assertEqual(resp.status, 400, f"Expected 400 for {bad!r}")
+            mock_open.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

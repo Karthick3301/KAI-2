@@ -710,9 +710,65 @@ html, body {
 .msg-body {
   font-size: 11px;
   color: var(--text-main);
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
   user-select: text;
+}
+
+.msg-body p {
+  margin: 0 0 6px;
+}
+
+.msg-body p:last-child {
+  margin-bottom: 0;
+}
+
+.msg-body a {
+  color: var(--accent-cyan);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.msg-body a:hover {
+  filter: brightness(1.2);
+}
+
+.msg-body ul.md-list {
+  margin: 4px 0 6px 16px;
+  padding: 0;
+}
+
+.msg-body ul.md-list:last-child {
+  margin-bottom: 0;
+}
+
+.msg-body code {
+  font-family: var(--font-mono);
+  background: rgba(var(--accent-cyan-rgb), 0.12);
+  border: 1px solid rgba(var(--accent-cyan-rgb), 0.22);
+  border-radius: 2px;
+  padding: 1px 4px;
+  font-size: 0.92em;
+}
+
+.msg-body pre.md-code-block {
+  font-family: var(--font-mono);
+  background: rgba(2, 9, 17, 0.85);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 8px 10px;
+  margin: 6px 0;
+  overflow-x: auto;
+  white-space: pre;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.msg-body pre.md-code-block code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
 }
 
 .hud-command {

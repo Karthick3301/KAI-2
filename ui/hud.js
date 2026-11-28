@@ -373,6 +373,19 @@
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
   }
 
+  function renderMessageBody(bodyEl, text) {
+    if (!bodyEl) return;
+    if (window.KaiMarkdown && typeof window.KaiMarkdown.renderToElement === "function") {
+      window.KaiMarkdown.renderToElement(bodyEl, text);
+    } else {
+      bodyEl.textContent = text;
+    }
+  }
+
+  if (window.KaiMarkdown && $("chatLog")) {
+    window.KaiMarkdown.installLinkHandler($("chatLog"));
+  }
+
   function appendMessage(sender, text) {
     const chatLog = $("chatLog");
     if (!chatLog) return document.createElement("div");
@@ -393,7 +406,7 @@
 
     const body = document.createElement("div");
     body.className = "msg-body";
-    body.textContent = text;
+    renderMessageBody(body, text);
 
     row.append(meta, body);
     chatLog.appendChild(row);
@@ -1189,23 +1202,31 @@
               setState("SPEAKING");
             }
             fullReply += ev.text;
-            replyBody.textContent = fullReply;
+            renderMessageBody(replyBody, fullReply);
             if ($("chatLog")) $("chatLog").scrollTop = $("chatLog").scrollHeight;
           } else if (ev.type === "event") {
             if ($("orbLabel")) $("orbLabel").textContent = ev.text.toUpperCase();
           } else if (ev.type === "confirm") {
             appendApprovalCard(ev);
           } else if (ev.type === "done") {
-            if (firstToken) replyBody.textContent = ev.reply || "";
+            if (firstToken) {
+              fullReply = ev.reply || "";
+              renderMessageBody(replyBody, fullReply);
+            }
             playJarvisChime();
           } else if (ev.type === "error") {
-            replyBody.textContent += `\n[Error: ${ev.text}]`;
+            fullReply += `\n[Error: ${ev.text}]`;
+            renderMessageBody(replyBody, fullReply);
           }
         }
       }
     } catch (e) {
-      if (e.name === "AbortError") replyBody.textContent += " [Aborted]";
-      else replyBody.textContent = `[Network Error: ${e.message}]`;
+      if (e.name === "AbortError") {
+        fullReply += " [Aborted]";
+        renderMessageBody(replyBody, fullReply);
+      } else {
+        replyBody.textContent = `[Network Error: ${e.message}]`;
+      }
     } finally {
       isBusy = false;
       streamAbort = null;

@@ -210,7 +210,21 @@ function plainLinks(root, text) {
   while ((m = re.exec(text)) !== null) { root.appendChild(document.createTextNode(text.slice(last, m.index))); link(root, m[0], m[0]); last = m.index + m[0].length; }
   root.appendChild(document.createTextNode(text.slice(last)));
 }
-function fill(node, text) { node.dataset.raw = text; if (node.classList.contains("assistant")) renderMd(node, text); else plainLinks(node, text); }
+if (window.KaiMarkdown && log) {
+  window.KaiMarkdown.installLinkHandler(log);
+}
+function fill(node, text) {
+  node.dataset.raw = text;
+  if (node.classList.contains("assistant")) {
+    if (window.KaiMarkdown && typeof window.KaiMarkdown.renderToElement === "function") {
+      window.KaiMarkdown.renderToElement(node, text);
+    } else {
+      renderMd(node, text);
+    }
+  } else {
+    plainLinks(node, text);
+  }
+}
 
 /* ---------- conversation view ---------- */
 function addUser(text) {

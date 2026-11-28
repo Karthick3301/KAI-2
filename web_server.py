@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -616,6 +617,19 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path in ("/render-md.js", "/ui/render-md.js"):
+            md_file = STATIC_DIR / "ui" / "render-md.js"
+            if not md_file.exists():
+                return self._json({"error": "render-md.js is missing"}, 404)
+            body = md_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/api/state":
             return self._json(self._snapshot())
         if path == "/api/system":
@@ -713,6 +727,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self.state.control_voice(data))
         if path == "/api/shortcut":
             return self._create_shortcut()
+        if path == "/api/open-url":
+            raw_url = str(data.get("url") or "").strip()
+            if not raw_url or len(raw_url) > 2048:
+                return self._json({"error": "Invalid URL"}, 400)
+            parsed = urllib.parse.urlparse(raw_url)
+            if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+                return self._json({"error": "Only http and https URLs are allowed"}, 400)
+            try:
+                webbrowser.open(raw_url, new=2)
+            except Exception as exc:
+                return self._json({"error": f"Could not open URL: {exc}"}, 500)
+            return self._json({"ok": True, "url": raw_url})
         if path == "/api/reminders":
             if data.get("action") == "delete":
                 rem_id = str(data.get("id") or data.get("reminder_id") or "")
