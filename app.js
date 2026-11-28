@@ -1449,3 +1449,81 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("memor
 
 api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loadModels(); })
   .catch(() => { $("statusText").textContent = "server not reachable"; });
+
+/* ---------- Notification Polling (Reminders, Routines, Voice Transcripts) ---------- */
+(function() {
+  const seenNotifIds = new Set();
+  let firstPoll = true;
+  const voiceBtn = $("voiceBtn");
+  const muteBtn = $("muteBtn");
+
+  function renderVoiceControls(vs) {
+    if (!vs) return;
+    if (voiceBtn) {
+      voiceBtn.setAttribute("aria-pressed", String(Boolean(vs.enabled)));
+      voiceBtn.textContent = vs.enabled ? "Voice on" : "Voice off";
+    }
+    if (muteBtn) {
+      muteBtn.setAttribute("aria-pressed", String(Boolean(vs.muted)));
+      muteBtn.textContent = vs.muted ? "Muted" : "Mute";
+    }
+  }
+
+  async function voiceAction(action) {
+    try {
+      const res = await api("/api/voice", { action });
+      renderVoiceControls(res);
+    } catch (e) {}
+  }
+
+  if (voiceBtn) voiceBtn.onclick = () => voiceAction("toggle");
+  if (muteBtn) muteBtn.onclick = () => voiceAction("toggle_mute");
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "F4") {
+      e.preventDefault();
+      voiceAction("toggle_mute");
+    }
+  });
+
+  async function pollVoiceState() {
+    try {
+      const res = await fetch("/api/voice/state", { cache: "no-store" });
+      if (res.ok) renderVoiceControls(await res.json());
+    } catch (e) {}
+  }
+
+  async function pollNotifications() {
+    try {
+      const res = await fetch("/api/notifications");
+      if (!res.ok) return;
+      const data = await res.json();
+      const notifs = data.notifications || [];
+
+      for (const n of notifs) {
+        if (!seenNotifIds.has(n.id)) {
+          seenNotifIds.add(n.id);
+          if (n.type === "voice_transcript") {
+            if (!firstPoll) {
+              if (n.role === "user") addUser(n.text);
+              else addAssistant(n.text);
+            }
+            continue;
+          }
+          if (!firstPoll || n.status === "missed") {
+            if (n.status === "fired") {
+              addAssistant(`🔔 Reminder: ${n.message}`);
+            } else if (n.status === "missed") {
+              addNote(`⚠️ ${n.text}`);
+            }
+          }
+        }
+      }
+      firstPoll = false;
+    } catch (e) {}
+  }
+
+  setInterval(pollNotifications, 2500);
+  setInterval(pollVoiceState, 2000);
+  pollNotifications();
+  pollVoiceState();
+})();

@@ -1,5 +1,7 @@
 import http.client
 import json
+import shutil
+import tempfile
 import threading
 import time
 import unittest
@@ -35,6 +37,7 @@ class FakeAssistant:
         self.persona = Persona(name="KAI", role="helper")
         self.model_config = SimpleNamespace(name="fake-model", provider="fake", ollama_base_url="http://x")
         self.config = SimpleNamespace(gemini_api_key=None, mistral_api_key=None)
+        self.app_config = SimpleNamespace(desktop_control=False)
         self.tools_enabled = True
         self.memory = FakeMemory()
         self.confirm = None
@@ -85,15 +88,22 @@ class FakeAssistant:
 
 class ServerCase(unittest.TestCase):
     def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
         self.assistant = FakeAssistant()
+        self.assistant.app_config.workspace_dir = self.temp_dir
         self.server = web_server.make_server(self.assistant, "127.0.0.1", 0)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
     def tearDown(self):
+        try:
+            self.server.state.stop_reminders()
+        except Exception:
+            pass
         self.server.shutdown()
         self.server.server_close()
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def request(self, method, path, body=None, headers=None, host=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
@@ -121,6 +131,222 @@ class WebServerTests(ServerCase):
         state = json.loads(data)
         self.assertEqual(state["model"], "fake-model")
         self.assertEqual(state["memories"], ["likes tea"])
+
+    def test_hud_page(self):
+        resp, data = self.request("GET", "/hud")
+        self.assertEqual(resp.status, 200)
+        self.assertIn(b"KAI // HUD INTERFACE", data)
+        self.assertIn(b"hud-container", data)
+        self.assertIn(b"tasks-section", data)
+        self.assertIn(b"tasks-container", data)
+
+        resp_css, _ = self.request("GET", "/ui/hud.css")
+        self.assertEqual(resp_css.status, 200)
+        self.assertIn("text/css", resp_css.headers.get("Content-Type", ""))
+
+        resp_js, _ = self.request("GET", "/ui/hud.js")
+        self.assertEqual(resp_js.status, 200)
+        self.assertIn("application/javascript", resp_js.headers.get("Content-Type", ""))
+
+        resp_app, _ = self.request("GET", "/app.js")
+        self.assertEqual(resp_app.status, 200)
+        self.assertIn("application/javascript", resp_app.headers.get("Content-Type", ""))
+        self.assertEqual(resp_js.status, 200)
+        self.assertIn("application/javascript", resp_js.headers.get("Content-Type", ""))
+
+    def test_api_system_stats(self):
+        resp, data = self.request("GET", "/api/system")
+        self.assertEqual(resp.status, 200)
+        stats = json.loads(data)
+        self.assertIn("cpu_percent", stats)
+        self.assertIn("memory_percent", stats)
+        self.assertIn("network_kbps", stats)
+
+    def test_api_system_stats_missing_psutil(self):
+        from unittest import mock
+        import builtins
+        orig_import = builtins.__import__
+
+        def mock_import(name, *args, **kwargs):
+            if name == "psutil":
+                raise ImportError("No module named 'psutil'")
+            return orig_import(name, *args, **kwargs)
+
+        with mock.patch("builtins.__import__", side_effect=mock_import):
+            resp, data = self.request("GET", "/api/system")
+            self.assertEqual(resp.status, 200)
+            stats = json.loads(data)
+            self.assertEqual(stats, {"cpu_percent": None, "memory_percent": None, "network_kbps": None})
+
+    def test_api_system_stats_mocked_cpu(self):
+        from unittest import mock
+        with mock.patch("psutil.cpu_percent", return_value=37.5):
+            resp, data = self.request("GET", "/api/system")
+            self.assertEqual(resp.status, 200)
+            stats = json.loads(data)
+            self.assertEqual(stats["cpu_percent"], 37.5)
+
+    def test_state_desktop_control_flag(self):
+        self.assistant.app_config.desktop_control = True
+        resp, data = self.request("GET", "/api/state")
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(json.loads(data)["desktop_control"])
+
+        self.assistant.app_config.desktop_control = False
+        resp, data = self.request("GET", "/api/state")
+        self.assertEqual(resp.status, 200)
+        self.assertFalse(json.loads(data)["desktop_control"])
+
+    def test_api_notifications_endpoints(self):
+        # Initial: empty notifications
+        resp, data = self.request("GET", "/api/notifications")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"notifications": []})
+
+        # Add a notification to queue
+        self.server.state.notification_queue.push({
+            "id": "notif_1",
+            "text": "Reminder: Drink water",
+            "timestamp": 12345.0,
+        })
+        resp, data = self.request("GET", "/api/notifications")
+        self.assertEqual(resp.status, 200)
+        res = json.loads(data)
+        self.assertEqual(len(res["notifications"]), 1)
+        self.assertEqual(res["notifications"][0]["id"], "notif_1")
+
+        # Clear notifications
+        resp, _ = self.request("POST", "/api/notifications/clear", {})
+        self.assertEqual(resp.status, 200)
+        resp, data = self.request("GET", "/api/notifications")
+        self.assertEqual(json.loads(data), {"notifications": []})
+
+    def test_api_reminders_crud(self):
+        # Initial: no reminders
+        resp, data = self.request("GET", "/api/reminders")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"reminders": []})
+
+        # Create a reminder
+        payload = {"message": "Call Kiran", "in_minutes": 15}
+        resp, data = self.request("POST", "/api/reminders", payload)
+        self.assertEqual(resp.status, 200)
+        created = json.loads(data)
+        self.assertTrue(created.get("success"))
+        rem_id = created["reminder"]["id"]
+
+        # List reminders
+        resp, data = self.request("GET", "/api/reminders")
+        self.assertEqual(resp.status, 200)
+        reminders = json.loads(data)["reminders"]
+        self.assertEqual(len(reminders), 1)
+        self.assertEqual(reminders[0]["id"], rem_id)
+        self.assertEqual(reminders[0]["message"], "Call Kiran")
+
+        # Delete reminder via DELETE /api/reminders?id=...
+        resp, data = self.request("DELETE", f"/api/reminders?id={rem_id}")
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(json.loads(data).get("success"))
+
+        # Verify gone
+        resp, data = self.request("GET", "/api/reminders")
+        self.assertEqual(json.loads(data)["reminders"], [])
+
+        # Deleting non-existent returns 404
+        resp, _ = self.request("DELETE", f"/api/reminders?id={rem_id}")
+        self.assertEqual(resp.status, 404)
+
+    def test_api_routines_crud(self):
+        # Initial: no routines
+        resp, data = self.request("GET", "/api/routines")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"routines": []})
+
+        # Create a routine
+        payload = {"title": "Check job portals", "time": "09:00", "frequency": "weekday"}
+        resp, data = self.request("POST", "/api/routines", payload)
+        self.assertEqual(resp.status, 200)
+        created = json.loads(data)
+        self.assertTrue(created.get("success"))
+        rtn_id = created["routine"]["id"]
+
+        # List routines
+        resp, data = self.request("GET", "/api/routines")
+        self.assertEqual(resp.status, 200)
+        routines = json.loads(data)["routines"]
+        self.assertEqual(len(routines), 1)
+        self.assertEqual(routines[0]["id"], rtn_id)
+        self.assertTrue(routines[0]["enabled"])
+
+        # Toggle routine
+        resp, data = self.request("POST", "/api/routines", {"id": rtn_id, "action": "toggle"})
+        self.assertEqual(resp.status, 200)
+        self.assertFalse(json.loads(data)["routine"]["enabled"])
+
+        # Delete routine via DELETE /api/routines?id=...
+        resp, data = self.request("DELETE", f"/api/routines?id={rtn_id}")
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(json.loads(data).get("success"))
+
+        # Verify gone
+        resp, data = self.request("GET", "/api/routines")
+        self.assertEqual(json.loads(data)["routines"], [])
+
+    def test_api_voice_state_devices_and_mute(self):
+        from unittest import mock
+        # Initial state: voice off, idle, not muted
+        resp, data = self.request("GET", "/api/voice/state")
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertFalse(st["enabled"])
+        self.assertEqual(st["state"], "idle")
+        self.assertFalse(st["muted"])
+
+        # Devices endpoint
+        with mock.patch("voice.audio.list_audio_devices", return_value={
+            "inputs": [{"index": 0, "name": "Built-in Mic", "default": True}],
+            "outputs": [{"index": 1, "name": "Speakers", "default": True}],
+        }):
+            resp, data = self.request("GET", "/api/voice/devices")
+            self.assertEqual(resp.status, 200)
+            devs = json.loads(data)
+            self.assertEqual(devs["inputs"][0]["name"], "Built-in Mic")
+            self.assertEqual(devs["outputs"][0]["name"], "Speakers")
+
+        # Mute and unmute via POST /api/voice
+        resp, data = self.request("POST", "/api/voice", {"action": "mute"})
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertTrue(st["muted"])
+        self.assertEqual(st["state"], "muted")
+
+        resp, data = self.request("POST", "/api/voice", {"action": "unmute"})
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertFalse(st["muted"])
+        self.assertEqual(st["state"], "idle")
+
+        # Set devices
+        resp, data = self.request("POST", "/api/voice", {"action": "set_devices", "mic_device": "0", "speaker_device": "1"})
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertEqual(st["mic_device"], "0")
+        self.assertEqual(st["speaker_device"], "1")
+
+        # Extended system stats
+        resp, data = self.request("GET", "/api/system?extended=1")
+        self.assertEqual(resp.status, 200)
+        ext = json.loads(data)
+        self.assertIn("uptime_seconds", ext)
+        self.assertIn("platform", ext)
+        self.assertIn("gpu_percent", ext)
+        self.assertIn("temp_c", ext)
+
+        # Voice settings update
+        resp, data = self.request("POST", "/api/voice", {"action": "set_settings", "tts_engine": "legacy", "tts_voice": "Kore"})
+        self.assertEqual(resp.status, 200)
+        st = json.loads(data)
+        self.assertEqual(st["tts_engine"], "legacy")
 
     def test_chat_streams_tokens_and_events(self):
         resp, data = self.request("POST", "/api/chat", {"message": "hi"})

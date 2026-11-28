@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import Optional
 
 from config import Persona, get_config
 from assistant import Assistant
@@ -81,6 +82,16 @@ def confirm_action(message: str) -> bool:
     print_color(f"\n{message}", "YELLOW")
     answer = typed_input("Allow? (y/n): ").strip().lower()
     return answer in ("y", "yes")
+
+
+def confirm_desktop_action(message: str) -> bool:
+    """Confirmation handler for desktop control tools.
+
+    Fails closed in voice mode. In interactive CLI, prompts the user.
+    """
+    if VOICE_MODE:
+        return False
+    return confirm_action(message)
 
 
 def stream_response(assistant: Assistant, user_message: str) -> None:
@@ -168,8 +179,24 @@ def handle_command(command: str, assistant: Assistant, args: argparse.Namespace)
         print_color(f"\nTools are now {status}", "GREEN")
         return True
 
+    if head == "mute":
+        VOICE_MODE = False
+        print_color("\nVoice muted (listening stopped).", "YELLOW")
+        return True
+
     if head == "voice":
         action = rest.lower()
+        if action in ("mute", "unmute"):
+            if action == "mute":
+                VOICE_MODE = False
+                print_color("\nVoice muted.", "YELLOW")
+            else:
+                if not VOICE_AVAILABLE:
+                    print_color("\nVoice is unavailable.", "RED")
+                else:
+                    VOICE_MODE = True
+                    print_color("\nVoice unmuted.", "GREEN")
+            return True
         if not VOICE_AVAILABLE:
             print_color("\nVoice is unavailable. Install SpeechRecognition and pyttsx3.", "RED")
             return True
@@ -287,8 +314,13 @@ def handle_command(command: str, assistant: Assistant, args: argparse.Namespace)
     return True
 
 
-def parse_arguments() -> argparse.Namespace:
+def parse_arguments(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--web", action="store_true", default=False, help="Launch web UI in default browser")
+    parser.add_argument("--window", action="store_true", default=False, help="Launch web UI in native desktop window")
+    parser.add_argument("--cli", action="store_true", default=False, help="Run terminal interactive CLI assistant")
+    parser.add_argument("--ui", choices=["classic", "hud"], default="classic", help="UI layout: classic (default) or hud")
+    parser.add_argument("--port", type=int, default=8000, help="Web server port (default: 8000)")
     parser.add_argument("--no-tools", action="store_true", default=False)
     parser.add_argument("--clear", action="store_true", default=False, help="Clear session history on start")
     parser.add_argument("--debug", action="store_true", default=False)
@@ -296,19 +328,30 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--no-stream", action="store_true", default=False)
     parser.add_argument("--history-file", default=None)
     parser.add_argument("--help", "-h", action="store_true", default=False)
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-def main() -> None:
+def start_cli_scheduler(on_notify=None):
+    """Start background reminder scheduler for CLI mode."""
+    from reminders import ReminderScheduler
+    from tools import get_reminder_store
+
+    def _default_notify(event):
+        text = event.get("text", "")
+        if text:
+            print_color(f"\n[{text}]", "YELLOW")
+
+    scheduler = ReminderScheduler(
+        store=get_reminder_store(),
+        check_interval=2.0,
+        on_notify=on_notify or _default_notify,
+    )
+    scheduler.start()
+    return scheduler
+
+
+def run_cli(args: argparse.Namespace) -> None:
     global VOICE_MODE
-    args = parse_arguments()
-
-    if args.help:
-        print_header()
-        print("Usage: python main.py [--no-tools] [--clear] [--debug] [--voice] [--no-stream]")
-        show_help()
-        return
-
     try:
         config = get_config()
         if args.no_tools:
@@ -322,6 +365,7 @@ def main() -> None:
 
         assistant = Assistant(config)
         assistant.confirm = confirm_action
+        assistant.desktop_confirm = confirm_desktop_action
         if args.clear:
             assistant.clear_history()
 
@@ -339,6 +383,7 @@ def main() -> None:
         print_color(f"Tools: {'on' if assistant.tools_enabled else 'off'}", "WHITE")
         print_color(f"Voice mode: {'on' if VOICE_MODE else 'off'}", "WHITE")
         print_color(f"Workspace: {assistant.app_config.workspace_dir}", "WHITE")
+        print_color(f"Desktop control: {'on' if assistant.app_config.desktop_control else 'off'}", "WHITE")
         saved_turns = sum(1 for m in assistant.get_history() if m.role in ("user", "assistant"))
         if saved_turns:
             print_color(
@@ -347,29 +392,33 @@ def main() -> None:
                 "DIM",
             )
 
-        while True:
-            try:
-                print_color(f"\n{Colors.GREEN}You:{Colors.RESET} ", end="")
-                user_input = get_user_input(
-                    wake_enabled=assistant.app_config.voice_wake_enabled,
-                    wake_word=assistant.app_config.voice_wake_word,
-                    stt_mode=getattr(assistant.app_config, "voice_stt_mode", "auto"),
-                )
-                if not user_input.strip():
-                    continue
-                if user_input.startswith("/"):
-                    command = user_input[1:].strip()
-                    if not handle_command(command, assistant, args):
-                        break
-                    continue
+        cli_scheduler = start_cli_scheduler()
+        try:
+            while True:
+                try:
+                    print_color(f"\n{Colors.GREEN}You:{Colors.RESET} ", end="")
+                    user_input = get_user_input(
+                        wake_enabled=assistant.app_config.voice_wake_enabled,
+                        wake_word=assistant.app_config.voice_wake_word,
+                        stt_mode=getattr(assistant.app_config, "voice_stt_mode", "auto"),
+                    )
+                    if not user_input.strip():
+                        continue
+                    if user_input.startswith("/"):
+                        command = user_input[1:].strip()
+                        if not handle_command(command, assistant, args):
+                            break
+                        continue
 
-                stream_response(assistant, user_message=user_input)
-            except Exception as exc:
-                print_color(f"\nError: {exc}", "RED")
-                if args.debug or assistant.app_config.debug_mode:
-                    import traceback
-                    traceback.print_exc()
-                continue
+                    stream_response(assistant, user_message=user_input)
+                except Exception as exc:
+                    print_color(f"\nError: {exc}", "RED")
+                    if args.debug or assistant.app_config.debug_mode:
+                        import traceback
+                        traceback.print_exc()
+                    continue
+        finally:
+            cli_scheduler.stop()
 
         print_color("\nGoodbye!", "CYAN")
     except Exception as exc:
@@ -378,6 +427,30 @@ def main() -> None:
             import traceback
             traceback.print_exc()
         sys.exit(1)
+
+
+def main() -> None:
+    args = parse_arguments()
+
+    if args.help:
+        print_header()
+        print("Usage: python main.py [--web | --window | --cli] [--ui classic|hud] [--port PORT] [--no-tools] [--clear] [--debug] [--voice] [--no-stream]")
+        show_help()
+        return
+
+    from launcher import get_launch_mode, launch
+
+    mode = get_launch_mode(args)
+    if mode == "cli":
+        run_cli(args)
+    else:
+        launch(
+            mode=mode,
+            port=args.port,
+            no_tools=args.no_tools,
+            history_file=args.history_file,
+            ui=args.ui,
+        )
 
 
 if __name__ == "__main__":

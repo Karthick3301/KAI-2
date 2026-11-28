@@ -145,13 +145,24 @@ class AppConfig:
     tools_enabled: bool = True
     streaming: bool = True
     voice_available_default_off: bool = True
+    voice_enabled: bool = False
     voice_wake_enabled: bool = False
     voice_wake_word: str = "hey kai"
     voice_stt_mode: str = "auto"
+    wake_model: str = "hey_jarvis"
+    wake_sensitivity: float = 0.5
+    whisper_model: str = "base"
+    whisper_language: str = "en"
+    tts_engine: str = "piper"
+    tts_voice: str = ""
+    mic_device: str = ""
+    speaker_device: str = ""
+    barge_in: bool = False
     web_fetch_max_chars: int = 8000
     max_tool_result_chars: int = 4000
     max_tool_iterations: int = 8
     plain_text: bool = True
+    desktop_control: bool = False
 
 
 class Config:
@@ -192,16 +203,31 @@ class Config:
             auto_save=env_bool("AUTO_SAVE", True),
             tools_enabled=env_bool("TOOLS_ENABLED", True),
             streaming=env_bool("STREAMING", True),
+            voice_enabled=env_bool("VOICE_ENABLED", False),
             voice_wake_enabled=env_bool("VOICE_WAKE_ENABLED", False),
             voice_wake_word=os.getenv("VOICE_WAKE_WORD", "hey kai"),
             voice_stt_mode=(os.getenv("VOICE_STT", "auto").strip().lower() or "auto"),
+            wake_model=(os.getenv("WAKE_MODEL", "hey_jarvis").strip() or "hey_jarvis"),
+            wake_sensitivity=max(0.0, min(1.0, env_float("WAKE_SENSITIVITY", 0.5))),
+            whisper_model=(os.getenv("WHISPER_MODEL", "base").strip().lower() or "base"),
+            whisper_language=(os.getenv("WHISPER_LANGUAGE", "en").strip() or "en"),
+            tts_engine=(os.getenv("TTS_ENGINE", "piper").strip().lower() or "piper"),
+            tts_voice=os.getenv("TTS_VOICE", "").strip(),
+            mic_device=os.getenv("MIC_DEVICE", "").strip(),
+            speaker_device=os.getenv("SPEAKER_DEVICE", "").strip(),
+            barge_in=env_bool("BARGE_IN", False),
             web_fetch_max_chars=env_int("WEB_FETCH_MAX_CHARS", 8000),
             max_tool_result_chars=env_int("MAX_TOOL_RESULT_CHARS", 4000),
             max_tool_iterations=env_int("MAX_TOOL_ITERATIONS", 8),
             plain_text=env_bool("PLAIN_TEXT", True),
+            desktop_control=env_bool("DESKTOP_CONTROL", False),
         )
         if self.app_config.voice_stt_mode not in ("auto", "offline", "google"):
             self.app_config.voice_stt_mode = "auto"
+        if self.app_config.whisper_model not in ("tiny", "base", "small"):
+            self.app_config.whisper_model = "base"
+        if self.app_config.tts_engine not in ("piper", "edge", "legacy"):
+            self.app_config.tts_engine = "piper"
         self.persona = self._load_persona()
         Path(self.app_config.workspace_dir).mkdir(parents=True, exist_ok=True)
 

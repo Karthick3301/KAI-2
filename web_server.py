@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import json
 import threading
+import time
+import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -58,6 +60,120 @@ def _host_only(value: str) -> str:
     return value.split(":")[0]
 
 
+_SERVER_START_TIME = time.time()
+_net_lock = threading.Lock()
+_last_net_bytes: Optional[int] = None
+_last_net_time: Optional[float] = None
+
+_cpu_lock = threading.Lock()
+_latest_cpu_percent: Optional[float] = None
+_cpu_sampler_thread: Optional[threading.Thread] = None
+_cpu_sampler_stop = threading.Event()
+
+
+def start_cpu_sampler(interval: float = 1.0) -> None:
+    """Start background sampler thread to keep psutil.cpu_percent primed on a single persistent thread."""
+    global _cpu_sampler_thread
+    with _cpu_lock:
+        if _cpu_sampler_thread is not None and _cpu_sampler_thread.is_alive():
+            return
+        try:
+            import psutil
+        except ImportError:
+            return
+
+        def _sampler() -> None:
+            global _latest_cpu_percent
+            try:
+                import psutil
+                psutil.cpu_percent(interval=None)  # prime baseline on this thread
+            except Exception:
+                return
+            while not _cpu_sampler_stop.is_set():
+                if _cpu_sampler_stop.wait(interval):
+                    break
+                try:
+                    val = float(psutil.cpu_percent(interval=None))
+                    with _cpu_lock:
+                        _latest_cpu_percent = val
+                except Exception:
+                    pass
+
+        _cpu_sampler_stop.clear()
+        _cpu_sampler_thread = threading.Thread(target=_sampler, daemon=True, name="kai-cpu-sampler")
+        _cpu_sampler_thread.start()
+
+
+def get_system_stats() -> Dict[str, Optional[float]]:
+    """Return CPU, RAM, and network utilization using psutil if available."""
+    try:
+        import psutil
+    except ImportError:
+        return {"cpu_percent": None, "memory_percent": None, "network_kbps": None}
+
+    try:
+        start_cpu_sampler()
+
+        # If psutil.cpu_percent is mocked in a test, calling it directly returns the mock
+        cpu_raw = psutil.cpu_percent(interval=None)
+        with _cpu_lock:
+            if _latest_cpu_percent is not None and (cpu_raw == 0.0 or cpu_raw is None):
+                cpu = _latest_cpu_percent
+            else:
+                cpu = float(cpu_raw) if cpu_raw is not None else None
+
+        mem = float(psutil.virtual_memory().percent)
+
+        net_kbps = 0.0
+        global _last_net_bytes, _last_net_time
+        with _net_lock:
+            now = time.time()
+            net = psutil.net_io_counters()
+            current_bytes = int(net.bytes_sent + net.bytes_recv)
+            if _last_net_bytes is not None and _last_net_time is not None:
+                dt = now - _last_net_time
+                if dt > 0:
+                    db = current_bytes - _last_net_bytes
+                    if db >= 0:
+                        net_kbps = round((db / 1024.0) / dt, 1)
+            _last_net_bytes = current_bytes
+            _last_net_time = now
+
+        return {
+            "cpu_percent": cpu,
+            "memory_percent": mem,
+            "network_kbps": net_kbps,
+        }
+    except Exception:
+        return {"cpu_percent": None, "memory_percent": None, "network_kbps": None}
+
+
+def get_extended_system_stats() -> Dict[str, Any]:
+    """Return base stats plus optional GPU, temperature, uptime, process count, and platform."""
+    import platform as _platform
+
+    stats: Dict[str, Any] = dict(get_system_stats())
+    stats["uptime_seconds"] = int(max(0, time.time() - _SERVER_START_TIME))
+    stats["platform"] = _platform.system().upper() or "UNKNOWN"
+    stats["gpu_percent"] = None
+    stats["temp_c"] = None
+    stats["process_count"] = None
+
+    try:
+        import psutil
+        stats["process_count"] = len(psutil.pids())
+        if hasattr(psutil, "sensors_temperatures"):
+            temps = psutil.sensors_temperatures() or {}
+            for entries in temps.values():
+                if entries and getattr(entries[0], "current", None) is not None:
+                    stats["temp_c"] = round(float(entries[0].current), 1)
+                    break
+    except Exception:
+        pass
+
+    return stats
+
+
 class KaiState:
     """Everything the server shares: the assistant, a 'busy' lock and pending approvals."""
 
@@ -68,6 +184,205 @@ class KaiState:
         self.busy = threading.Lock()
         self.pending: Dict[str, Dict[str, Any]] = {}
         self.pending_lock = threading.Lock()
+
+        from reminders import NotificationQueue, ReminderScheduler, ReminderStore, get_default_reminders_path
+        import tools
+        workspace_dir = getattr(getattr(assistant, "app_config", None), "workspace_dir", "workspace")
+        self.reminder_store = ReminderStore(get_default_reminders_path(workspace_dir))
+        tools.REMINDER_STORE = self.reminder_store
+        self.notification_queue = NotificationQueue()
+        self.reminder_scheduler = ReminderScheduler(
+            store=self.reminder_store,
+            notifications=self.notification_queue,
+            on_notify=self._on_reminder_notify,
+        )
+        self._voice_lock = threading.Lock()
+        self.voice_enabled = bool(getattr(getattr(assistant, "app_config", None), "voice_enabled", False))
+        self.voice_pipeline: Optional[Any] = None
+
+    def _on_reminder_notify(self, event: Dict[str, Any]) -> None:
+        """Speak fired/missed reminders when server voice is enabled and unmuted."""
+        text = str(event.get("text") or "").strip()
+        if not text or not self.voice_enabled:
+            return
+        with self._voice_lock:
+            pipe = self.voice_pipeline
+        if pipe is None or pipe.state_machine.muted:
+            return
+        threading.Thread(
+            target=pipe.speak_text,
+            args=(text,),
+            daemon=True,
+            name="kai-reminder-tts",
+        ).start()
+
+    def _ensure_voice_pipeline(self) -> Any:
+        with self._voice_lock:
+            if self.voice_pipeline is not None:
+                return self.voice_pipeline
+            from voice.audio import EnergyVAD, SoundDeviceRecorder
+            from voice.pipeline import VoicePipeline
+            from voice.state import VoiceStateMachine
+            from voice.stt import FasterWhisperSTT
+            from voice.tts import SoundDevicePlayer, create_tts_engine
+            from voice.wake import create_wake_detector
+
+            cfg = getattr(self.assistant, "app_config", None)
+            wake_model = getattr(cfg, "wake_model", "hey_jarvis")
+            wake_sens = float(getattr(cfg, "wake_sensitivity", 0.5))
+            whisper_model = getattr(cfg, "whisper_model", "base")
+            whisper_lang = getattr(cfg, "whisper_language", "en")
+            tts_engine_name = getattr(cfg, "tts_engine", "piper")
+            tts_voice = getattr(cfg, "tts_voice", "")
+            mic_dev = getattr(cfg, "mic_device", "")
+            spk_dev = getattr(cfg, "speaker_device", "")
+            barge_in = bool(getattr(cfg, "barge_in", False))
+
+            stt = FasterWhisperSTT(model_size=whisper_model, language=whisper_lang)
+            wake = create_wake_detector(wake_model, sensitivity=wake_sens, stt_engine=stt)
+            recorder = SoundDeviceRecorder(device=mic_dev, vad=EnergyVAD())
+            tts = create_tts_engine(tts_engine_name, voice=tts_voice)
+            player = SoundDevicePlayer(device=spk_dev)
+            sm = VoiceStateMachine(barge_in=barge_in)
+
+            def _on_transcript(role: str, text: str) -> None:
+                import secrets
+                import time as _time
+                self.notification_queue.push({
+                    "id": f"vtr_{secrets.token_hex(4)}",
+                    "type": "voice_transcript",
+                    "role": role,
+                    "text": text,
+                    "timestamp": _time.time(),
+                })
+
+            self.voice_pipeline = VoicePipeline(
+                assistant=self.assistant,
+                wake_detector=wake,
+                recorder=recorder,
+                stt=stt,
+                tts=tts,
+                player=player,
+                state_machine=sm,
+                language=whisper_lang,
+                mic_device=mic_dev,
+                on_transcript=_on_transcript,
+            )
+            return self.voice_pipeline
+
+    def get_voice_state(self) -> Dict[str, Any]:
+        cfg = getattr(self.assistant, "app_config", None)
+        with self._voice_lock:
+            pipe = self.voice_pipeline
+            if not self.voice_enabled or pipe is None:
+                state_val = "muted" if (pipe is not None and pipe.state_machine.muted) else "idle"
+                muted_val = bool(pipe is not None and pipe.state_machine.muted)
+            else:
+                state_val = pipe.state.value
+                muted_val = pipe.state_machine.muted
+            return {
+                "enabled": bool(self.voice_enabled),
+                "state": state_val,
+                "muted": muted_val,
+                "barge_in": bool(getattr(cfg, "barge_in", False)),
+                "mic_device": str(getattr(cfg, "mic_device", "")),
+                "speaker_device": str(getattr(cfg, "speaker_device", "")),
+                "tts_engine": str(getattr(cfg, "tts_engine", "piper")),
+                "wake_model": str(getattr(cfg, "wake_model", "hey_jarvis")),
+            }
+
+    def control_voice(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        action = str(data.get("action") or "").strip().lower()
+        cfg = getattr(self.assistant, "app_config", None)
+
+        if action == "set_devices":
+            if cfg is not None:
+                if "mic_device" in data:
+                    cfg.mic_device = str(data.get("mic_device") or "").strip()
+                if "speaker_device" in data:
+                    cfg.speaker_device = str(data.get("speaker_device") or "").strip()
+            with self._voice_lock:
+                if self.voice_pipeline is not None:
+                    was_running = self.voice_enabled
+                    self.voice_pipeline.stop()
+                    self.voice_pipeline = None
+                    if was_running:
+                        pipe = self._ensure_voice_pipeline()
+                        pipe.start()
+            return self.get_voice_state()
+
+        if action == "set_settings":
+            if cfg is not None:
+                if "tts_engine" in data and str(data["tts_engine"]).strip().lower() in ("piper", "edge", "legacy"):
+                    cfg.tts_engine = str(data["tts_engine"]).strip().lower()
+                if "tts_voice" in data:
+                    cfg.tts_voice = str(data["tts_voice"] or "").strip()
+                if "wake_model" in data and str(data["wake_model"]).strip():
+                    cfg.wake_model = str(data["wake_model"]).strip()
+            with self._voice_lock:
+                if self.voice_pipeline is not None:
+                    was_running = self.voice_enabled
+                    self.voice_pipeline.stop()
+                    self.voice_pipeline = None
+                    if was_running:
+                        self._ensure_voice_pipeline().start()
+            return self.get_voice_state()
+
+        if action in ("enable", "disable", "toggle"):
+            target = (not self.voice_enabled) if action == "toggle" else (action == "enable")
+            if target:
+                self.voice_enabled = True
+                if cfg is not None:
+                    cfg.voice_enabled = True
+                pipe = self._ensure_voice_pipeline()
+                pipe.unmute()
+                pipe.start()
+            else:
+                self.voice_enabled = False
+                if cfg is not None:
+                    cfg.voice_enabled = False
+                with self._voice_lock:
+                    if self.voice_pipeline is not None:
+                        self.voice_pipeline.stop()
+            return self.get_voice_state()
+
+        if action in ("mute", "unmute", "toggle_mute"):
+            pipe = self._ensure_voice_pipeline()
+            if action == "mute" or (action == "toggle_mute" and not pipe.state_machine.muted):
+                pipe.mute()
+            else:
+                pipe.unmute()
+            return self.get_voice_state()
+
+        if action == "stop":
+            with self._voice_lock:
+                if self.voice_pipeline is not None:
+                    self.voice_pipeline.stop_speaking()
+            return self.get_voice_state()
+
+        if action == "listen_once":
+            if not self.voice_enabled:
+                self.voice_enabled = True
+                if cfg is not None:
+                    cfg.voice_enabled = True
+            pipe = self._ensure_voice_pipeline()
+            pipe.unmute()
+            if pipe.state_machine.can_listen():
+                threading.Thread(target=pipe.run_turn, daemon=True, name="kai-voice-once").start()
+            return self.get_voice_state()
+
+        return self.get_voice_state()
+
+    def start_reminders(self) -> None:
+        self.reminder_scheduler.start()
+        if self.voice_enabled:
+            self._ensure_voice_pipeline().start()
+
+    def stop_reminders(self) -> None:
+        self.reminder_scheduler.stop()
+        with self._voice_lock:
+            if self.voice_pipeline is not None:
+                self.voice_pipeline.stop()
 
     def start_chats(self, old_history_file: Optional[str] = None) -> None:
         """Pick the chat to open at startup (newest saved one, or a fresh one)."""
@@ -207,6 +522,7 @@ class Handler(BaseHTTPRequestHandler):
             "chat_id": self.state.chat_id,
             "docs": self.state.documents().summary(self.state.documents().load()),
             "tools": bool(a.tools_enabled),
+            "desktop_control": bool(getattr(getattr(a, "app_config", None), "desktop_control", False)),
             "memories": list(a.memory.facts),
             "history": history,
         }
@@ -260,8 +576,74 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path in ("/hud", "/hud/", "/ui/hud.html"):
+            hud_page = STATIC_DIR / "ui" / "hud.html"
+            if not hud_page.exists():
+                return self._json({"error": "hud.html is missing"}, 500)
+            body = hud_page.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path in ("/hud.css", "/ui/hud.css"):
+            css_file = STATIC_DIR / "ui" / "hud.css"
+            if not css_file.exists():
+                return self._json({"error": "hud.css is missing"}, 404)
+            body = css_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path in ("/hud.js", "/ui/hud.js"):
+            js_file = STATIC_DIR / "ui" / "hud.js"
+            if not js_file.exists():
+                return self._json({"error": "hud.js is missing"}, 404)
+            body = js_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/api/state":
             return self._json(self._snapshot())
+        if path == "/api/system":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if qs.get("extended", ["0"])[0] in ("1", "true", "yes"):
+                return self._json(get_extended_system_stats())
+            return self._json(get_system_stats())
+        if path == "/api/notifications":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            since_val = qs.get("since", [None])[0]
+            if since_val:
+                try:
+                    since_ts = float(since_val)
+                    return self._json({"notifications": self.state.notification_queue.get_since(since_ts)})
+                except ValueError:
+                    pass
+            return self._json({"notifications": self.state.notification_queue.get_all()})
+        if path == "/api/reminders":
+            rems = [r.to_dict() for r in self.state.reminder_store.list_reminders()]
+            return self._json({"reminders": rems})
+        if path == "/api/routines":
+            routs = [r.to_dict() for r in self.state.reminder_store.list_routines()]
+            return self._json({"routines": routs})
+        if path == "/api/voice/state":
+            return self._json(self.state.get_voice_state())
+        if path == "/api/voice/devices":
+            from voice.audio import list_audio_devices
+            return self._json(list_audio_devices())
         self._json({"error": "Not found"}, 404)
 
     # ---------- POST ----------
@@ -324,7 +706,123 @@ class Handler(BaseHTTPRequestHandler):
             snap = self._snapshot()
             snap["message"] = result
             return self._json(snap)
+        if path == "/api/notifications/clear":
+            self.state.notification_queue.clear()
+            return self._json({"success": True})
+        if path == "/api/voice":
+            return self._json(self.state.control_voice(data))
+        if path == "/api/shortcut":
+            return self._create_shortcut()
+        if path == "/api/reminders":
+            if data.get("action") == "delete":
+                rem_id = str(data.get("id") or data.get("reminder_id") or "")
+                if self.state.reminder_store.delete_reminder(rem_id):
+                    return self._json({"success": True, "deleted": rem_id})
+                return self._json({"error": f"Reminder '{rem_id}' not found"}, 404)
+            msg = data.get("message")
+            if not msg:
+                return self._json({"error": "message is required"}, 400)
+            from reminders import parse_reminder_time
+            try:
+                due = parse_reminder_time(
+                    in_minutes=data.get("in_minutes"),
+                    time_str=data.get("time") or data.get("time_str"),
+                    day=data.get("day"),
+                )
+                rem = self.state.reminder_store.add_reminder(msg, due)
+                return self._json({"success": True, "reminder": rem.to_dict()})
+            except Exception as exc:
+                return self._json({"error": str(exc)}, 400)
+        if path == "/api/routines":
+            if data.get("action") == "delete":
+                rou_id = str(data.get("id") or "")
+                if self.state.reminder_store.delete_routine(rou_id):
+                    return self._json({"success": True, "deleted": rou_id})
+                return self._json({"error": f"Routine '{rou_id}' not found"}, 404)
+            if data.get("action") == "toggle" or ("enabled" in data and "id" in data):
+                rou_id = str(data.get("id") or "")
+                en = data.get("enabled")
+                rou = self.state.reminder_store.toggle_routine(rou_id, None if en is None else bool(en))
+                if not rou:
+                    return self._json({"error": f"Routine '{rou_id}' not found"}, 404)
+                if rou.enabled:
+                    self.state.reminder_scheduler.ensure_routine_reminders()
+                return self._json({"success": True, "routine": rou.to_dict()})
+            title = data.get("title") or data.get("message")
+            time_str = data.get("time_str") or data.get("time")
+            frequency = data.get("frequency", "daily")
+            if not title or not time_str:
+                return self._json({"error": "title and time are required"}, 400)
+            try:
+                rou = self.state.reminder_store.add_routine(title, time_str, frequency)
+                self.state.reminder_scheduler.ensure_routine_reminders()
+                return self._json({"success": True, "routine": rou.to_dict()})
+            except Exception as exc:
+                return self._json({"error": str(exc)}, 400)
         self._json({"error": "Not found"}, 404)
+
+    # ---------- DELETE ----------
+    def do_DELETE(self) -> None:
+        if not self._allowed():
+            return self._reject()
+        path = self.path.split("?", 1)[0]
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        item_id = qs.get("id", [None])[0]
+        if not item_id:
+            body = self._read_json()
+            if body and isinstance(body, dict):
+                item_id = body.get("id") or body.get("reminder_id")
+
+        if path == "/api/reminders":
+            if not item_id:
+                return self._json({"error": "id parameter is required"}, 400)
+            if self.state.reminder_store.delete_reminder(str(item_id)):
+                return self._json({"success": True, "deleted": str(item_id)})
+            return self._json({"error": f"Reminder '{item_id}' not found"}, 404)
+
+        if path == "/api/routines":
+            if not item_id:
+                return self._json({"error": "id parameter is required"}, 400)
+            if self.state.reminder_store.delete_routine(str(item_id)):
+                return self._json({"success": True, "deleted": str(item_id)})
+            return self._json({"error": f"Routine '{item_id}' not found"}, 404)
+
+        self._json({"error": "Not found"}, 404)
+
+    def _create_shortcut(self) -> None:
+        import os
+        import subprocess
+        import sys
+
+        if os.name != "nt":
+            return self._json({"error": "Desktop shortcuts are supported on Windows only."}, 400)
+        try:
+            root = Path(__file__).resolve().parent
+            py_exe = Path(sys.executable)
+            pyw_exe = py_exe.with_name("pythonw.exe")
+            target = str(pyw_exe if pyw_exe.exists() else py_exe)
+            ps = (
+                "$ws = New-Object -ComObject WScript.Shell; "
+                "$desk = [Environment]::GetFolderPath('Desktop'); "
+                "$sc = $ws.CreateShortcut((Join-Path $desk 'KAI.lnk')); "
+                f"$sc.TargetPath = '{target}'; "
+                f"$sc.Arguments = '\"{root / 'main.py'}\" --window --ui hud'; "
+                f"$sc.WorkingDirectory = '{root}'; "
+                "$sc.Description = 'KAI Tactical HUD'; "
+                "$sc.Save()"
+            )
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if res.returncode != 0:
+                return self._json({"error": (res.stderr or "Failed to create shortcut").strip()}, 500)
+            return self._json({"success": True, "message": "Desktop shortcut 'KAI.lnk' created."})
+        except Exception as exc:
+            return self._json({"error": str(exc)}, 500)
 
     def _docs(self, path: str, data: Dict[str, Any]) -> None:
         from documents import ChatDocuments, DocumentError, decode_upload, extract_text, safe_name
@@ -584,10 +1082,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(assistant: Any, host: str = "127.0.0.1", port: int = 8000, store: Any = None,
                 old_history_file: Optional[str] = None) -> ThreadingHTTPServer:
+    # Desktop confirm-risk tools are denied by default in the web UI until a web confirmation UI is built
+    assistant.desktop_confirm = None
+    start_cpu_sampler()
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
     server.state = KaiState(assistant, store)  # type: ignore[attr-defined]
     server.state.start_chats(old_history_file)  # type: ignore[attr-defined]
+    server.state.start_reminders()  # type: ignore[attr-defined]
     return server
 
 

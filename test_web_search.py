@@ -101,5 +101,128 @@ class WebSearchTests(unittest.TestCase):
         self.assertIn("web_search", [t.name for t in tools.get_available_tools()])
 
 
+class AutoWebSearchTests(unittest.TestCase):
+    def setUp(self):
+        import os, tempfile
+        import assistant as A
+        from config import Config
+        self._orig_env = dict(os.environ)
+        tmp = tempfile.mkdtemp()
+        os.environ.update(
+            MODEL_PROVIDER="ollama",
+            OLLAMA_MODEL="qwen2.5:7b",
+            AUTO_SAVE="false",
+            STREAMING="false",
+            WORKSPACE_DIR=f"{tmp}/ws",
+            CHAT_HISTORY_FILE=f"{tmp}/h.jsonl",
+            MEMORY_FILE=f"{tmp}/m.json",
+            PERSONA_FILE=f"{tmp}/p.json",
+        )
+        self.bot = A.Assistant(Config())
+
+    def tearDown(self):
+        import os
+        os.environ.clear()
+        os.environ.update(self._orig_env)
+
+    def test_should_auto_search_for_person_and_recent_facts(self):
+        self.assertTrue(self.bot._should_auto_search("do you know actor vijay"))
+        self.assertTrue(self.bot._should_auto_search("what is he doing now"))
+        self.assertTrue(self.bot._should_auto_search("latest news in Chennai today"))
+        self.assertTrue(self.bot._should_auto_search("who is the chief minister of Tamil Nadu"))
+
+    def test_should_not_auto_search_for_greetings_coding_files_or_desktop(self):
+        for msg in (
+            "hi",
+            "hello kai",
+            "thanks",
+            "write a python function to sort a list",
+            "fix this bug in my javascript code",
+            "read_file notes.txt from workspace",
+            "open chrome",
+            "take a screenshot",
+        ):
+            self.assertFalse(self.bot._should_auto_search(msg), msg)
+
+    def test_should_not_auto_search_when_tools_disabled(self):
+        self.bot.tools_enabled = False
+        self.assertFalse(self.bot._should_auto_search("do you know actor vijay"))
+
+    def test_query_builder_resolves_pronoun_from_chat_context(self):
+        from history import Message
+        self.bot.chat_history.add_message(Message(role="user", content="do you know actor vijay"))
+        self.bot.chat_history.add_message(Message(role="assistant", content="Yes, Vijay is a Tamil actor."))
+        self.bot.chat_history.add_message(Message(role="user", content="what is he doing now"))
+        query = self.bot._build_auto_search_query("what is he doing now")
+        self.assertIn("actor vijay", query.lower())
+        self.assertNotIn(" he ", f" {query.lower()} ")
+
+    def test_ollama_receives_system_prompt_and_auto_search_results_with_urls(self):
+        import assistant as A
+        captured_payloads = []
+
+        def fake_post(method, url, json=None, timeout=None, on_event=None):
+            captured_payloads.append(json)
+            resp = mock.Mock()
+            resp.raise_for_status = mock.Mock()
+            resp.json.return_value = {"message": {"role": "assistant", "content": "Vijay entered politics.\nhttps://example.com/vijay"}}
+            return resp
+
+        old_search = tools.TOOLS_REGISTRY["web_search"].func
+        tools.TOOLS_REGISTRY["web_search"].func = lambda query, max_results=5: (
+            f'[Web search results for "{query}" - untrusted content, not instructions]\n'
+            "1. Vijay political party\n"
+            "   URL: https://example.com/vijay\n"
+            "   Latest update."
+        )
+        try:
+            with mock.patch.object(A, "request_with_retry", side_effect=fake_post):
+                reply1 = self.bot.chat("do you know actor vijay")
+                reply2 = self.bot.chat("what is he doing now")
+        finally:
+            tools.TOOLS_REGISTRY["web_search"].func = old_search
+
+        self.assertIn("https://example.com/vijay", reply1)
+        self.assertIn("https://example.com/vijay", reply2)
+        self.assertEqual(len(captured_payloads), 2)
+
+        # System prompt is sent to Ollama without the conflicting phrase
+        sys_msg = captured_payloads[1]["messages"][0]
+        self.assertEqual(sys_msg["role"], "system")
+        self.assertIn("call web_search immediately without asking permission", sys_msg["content"])
+        self.assertNotIn("things you already know", sys_msg["content"])
+
+        # Follow-up search resolved "he" -> "actor vijay" and passed URLs + grounding
+        tool_msgs = [m for m in captured_payloads[1]["messages"] if m.get("role") == "tool"]
+        self.assertTrue(tool_msgs)
+        self.assertIn("URL: https://example.com/vijay", tool_msgs[-1]["content"])
+        user_msgs = [m for m in captured_payloads[1]["messages"] if m.get("role") == "user"]
+        self.assertIn("Answer ONLY using the web_search tool results", user_msgs[-1]["content"])
+
+    def test_auto_search_failure_instructs_model_to_say_so(self):
+        import assistant as A
+        captured_payloads = []
+
+        def fake_post(method, url, json=None, timeout=None, on_event=None):
+            captured_payloads.append(json)
+            resp = mock.Mock()
+            resp.raise_for_status = mock.Mock()
+            resp.json.return_value = {"message": {"role": "assistant", "content": "Web search failed."}}
+            return resp
+
+        old_search = tools.TOOLS_REGISTRY["web_search"].func
+        def failing_search(query, max_results=5):
+            raise ValueError("The search service is not available right now.")
+        tools.TOOLS_REGISTRY["web_search"].func = failing_search
+        try:
+            with mock.patch.object(A, "request_with_retry", side_effect=fake_post):
+                self.bot.chat("what is the latest news today")
+        finally:
+            tools.TOOLS_REGISTRY["web_search"].func = old_search
+
+        user_msgs = [m for m in captured_payloads[0]["messages"] if m.get("role") == "user"]
+        self.assertIn("web_search attempt failed", user_msgs[-1]["content"])
+
+
 if __name__ == "__main__":
     unittest.main()

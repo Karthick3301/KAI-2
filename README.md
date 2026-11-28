@@ -46,16 +46,22 @@ Giving a model tools is risky, so KAI has guard rails:
 - The website listens only on `127.0.0.1`, rejects requests from other websites, checks every chat id, and limits upload size.
 - Network errors and rate limits show a clear message instead of a crash.
 - The page never inserts model text as HTML, so a reply cannot run code in your browser.
+- Desktop control (Windows only) has its own safety guard rails (risk levels, confirmation prompts, workspace sandbox, and command allowlisting) detailed in [Desktop control](#desktop-control).
 
 ## Setup (Windows)
 
 ```powershell
-cd KAI
+git clone https://github.com/Karthick3301/KAI-2.git
+cd KAI-2
 python -m venv .venv
 .venv\Scripts\activate
 python -m pip install -r requirements.txt
 # optional voice mode only:
 # python -m pip install -r requirements-voice.txt
+# optional desktop window mode:
+# python -m pip install pywebview
+# optional HUD system stats:
+# python -m pip install psutil
 copy env.example .env
 ```
 
@@ -73,6 +79,7 @@ GEMINI_API_KEY=your-key-here
 
 # or Mistral
 MODEL_PROVIDER=mistral
+MODEL_NAME=mistral-small-latest
 MISTRAL_API_KEY=your-key-here
 ```
 
@@ -84,25 +91,143 @@ Tips for local models:
 
 ## Run
 
-Browser (opens at http://127.0.0.1:8000):
+### Browser mode (default)
+
+Opens KAI's web interface in your default browser at `http://127.0.0.1:8000`:
+
+```powershell
+python main.py
+# or explicitly:
+python main.py --web
+```
+
+### Desktop window mode
+
+Opens KAI in its own native desktop window:
+
+```powershell
+python main.py --window
+```
+
+> **Note:** Desktop window mode requires `pywebview` (`pip install pywebview`). If `pywebview` is not installed, KAI prints a message and automatically falls back to opening your browser instead of crashing.
+
+### Tactical HUD Interface
+
+Opens KAI in a futuristic Jarvis-style HUD interface (dark cyberpunk aesthetic, animated core orb, systems telemetry gauges, network activity graph, communications log, and voice controls):
+
+```powershell
+# Open HUD in your default web browser:
+python main.py --ui hud
+# or explicitly:
+python main.py --web --ui hud
+
+# Open HUD in a native desktop window:
+python main.py --window --ui hud
+```
+
+You can also toggle between the Classic UI and HUD UI at any time using the one-click switcher button in the top navigation bar of either interface, or by navigating directly to `http://127.0.0.1:8000/hud`.
+
+### Terminal (CLI) mode
+
+Run the interactive terminal CLI assistant:
+
+```powershell
+python main.py --cli
+python main.py --cli --clear      # fresh chat history
+python main.py --cli --no-tools
+python main.py --cli --voice
+```
+
+Direct server start (without auto-launching UI):
 
 ```powershell
 python web_server.py
 python web_server.py --port 9000
 ```
 
-Terminal:
-
-```powershell
-python main.py
-python main.py --clear      # fresh chat history
-python main.py --no-tools
-python main.py --voice
-```
-
 In the terminal, type `/help` for commands such as `/clear`, `/memory list`, `/persona` and `/tools`.
 
 The terminal keeps its chat in `chat_history.jsonl`. The website keeps its chats in a `chats/` folder. The first time you open the website, your old terminal history is copied in as a chat.
+
+## Reminders & Routines
+
+KAI supports one-time reminders and recurring daily/weekday routines using only the Python standard library (zero external dependencies):
+
+- **Natural-language creation** (supported on Mistral, Gemini, and Ollama via `set_reminder`, `list_reminders`, `delete_reminder`):
+  - *"Remind me in 10 minutes to drink water"*
+  - *"Remind me at 18:30 to call Kiran"*
+  - *"Remind me tomorrow at 9:00 about the interview"*
+  - *"Every weekday at 09:00, remind me to check job portals"*
+- **Atomic persistence**: Stored in `workspace/data/reminders.json` using safe temporary-file atomic replacement so reminders survive restarts.
+- **Missed reminders**: If KAI was closed when a reminder was due, it is flagged on startup as `"Missed reminder (missed by N min): ..."`.
+- **Delivery across all modes**:
+  - **HUD (`/hud`)**: Displays upcoming reminders (with time-left & delete button) and routines (with ON/OFF toggle) in the `TASKS // ROUTINES` panel, pushes due alerts to the Communications Log, and plays a synthesized audio chime.
+  - **Classic UI (`/`)**: Pushes fired and missed reminders directly into the chat stream.
+  - **CLI (`--cli`)**: Prints a clear notification line to the terminal when due.
+  - **Windows Toast**: Attempts an optional non-blocking Windows desktop toast notification if supported.
+- **HTTP API**: `GET/POST/DELETE /api/reminders`, `GET/POST/DELETE /api/routines`, and `GET /api/notifications`.
+
+## Hands-Free Voice Mode (Local & Offline)
+
+KAI supports optional server-side hands-free voice conversation (`sounddevice` capture/playback, `openWakeWord` wake phrase, `faster-whisper` CPU int8 STT, and `Piper` offline TTS). Voice is **OFF by default** and never listens until enabled.
+
+- **Optional packages** (install only what you need):
+  ```powershell
+  pip install sounddevice faster-whisper piper-tts openwakeword onnxruntime
+  # Optional online TTS (sends text to Microsoft Edge):
+  pip install edge-tts
+  ```
+- **Models folder**: Models download on first use into `models/` (git-ignored) with size notices printed before downloading.
+- **Settings (`.env`)**:
+  - `VOICE_ENABLED=false`, `WAKE_MODEL=hey_jarvis` (or `keyword` fallback using Whisper, higher CPU), `WAKE_SENSITIVITY=0.5`
+  - `WHISPER_MODEL=base` (`tiny` | `base` | `small`), `WHISPER_LANGUAGE=en`
+  - `TTS_ENGINE=piper` (`piper` | `edge` | `legacy`), `TTS_VOICE=`, `MIC_DEVICE=`, `SPEAKER_DEVICE=`, `BARGE_IN=false`
+- **Controls & Safety**:
+  - **HUD (`/hud`)**: `VOICE: OFF/LIVE` toggle, `MIC` (single turn), `MUTE` (`F4`), `AUDIO` device dropdowns, and `STOP` (`Esc`). Fired reminders are spoken aloud when voice is on.
+  - **Classic UI (`/`)**: `Voice off/on` and `Mute` (`F4`) buttons in the header.
+  - **CLI (`--cli`)**: `/voice on`, `/voice off`, `/mute` (or `/voice mute`).
+  - **Confirm-risk tools**: Voice commands go through the exact same tool safety checks and **never** accept spoken confirmation; typed or UI button approval is always required.
+
+## Desktop control
+
+Desktop control (Windows only) allows KAI to interact with your environment (open apps, open URLs, manage workspace files, take screenshots, run allowlisted commands, and access the clipboard).
+
+It is **off by default** and must be explicitly enabled by setting `DESKTOP_CONTROL=on` in `.env`. When disabled, desktop tools are omitted from the model's schema and system prompt, and KAI is instructed never to claim desktop abilities.
+
+### Risk levels
+Every desktop tool is registered with an explicit risk level:
+- **`safe`** (`open_url`, `open_app`, `list_folder`): Execute directly without a confirmation prompt.
+- **`confirm`** (`create_file`, `move_file`, `delete_file`, `open_file`, `take_screenshot`, `run_command`, `get_clipboard`, `set_clipboard`): Require explicit user approval before execution.
+- **`blocked`**: Prohibited tools or actions that are refused immediately by security policy.
+
+### Application allowlist
+- `open_app` only launches applications from a fixed alias list and blocks terminal applications.
+- Allowed aliases: `notepad` (`notepad.exe`), `calc` / `calculator` (`calc.exe`), `paint` / `mspaint` (`mspaint.exe`), `explorer` / `file explorer` (`explorer.exe`), `chrome` / `google chrome` (`chrome.exe`), `edge` / `microsoft edge` (`msedge.exe`), `brave` / `brave browser` (`brave.exe`), and `firefox` / `mozilla firefox` (`firefox.exe`).
+- Blocked terminal applications: `cmd`, `powershell`, `pwsh`, `bash`, `wsl`, `wt`, and `command prompt`.
+
+### Confirmation flow
+- **Terminal (CLI)**: When KAI calls a `confirm`-level tool, execution pauses and prompts `Allow? (y/n): `. The tool runs only if you explicitly type `y` or `yes`.
+- **Web UI & Voice mode**: `confirm`-level tools fail closed and are automatically denied by default until a dedicated confirmation interface is implemented.
+- **Pre-validation hooks**: Argument validation (such as unknown application names or commands outside the allowlist) runs *before* prompting the user, so invalid requests are rejected immediately without unnecessary prompts.
+
+### Workspace-only file rule
+- File tools (`create_file`, `move_file`, `list_folder`, `delete_file`, `open_file`) and screenshots (`take_screenshot`) can only touch files inside the `workspace/` folder.
+- Relative paths attempting directory traversal (`..`) or absolute paths outside `workspace/` are strictly blocked.
+- `open_file` opens a workspace file in its default Windows application via `os.startfile`. Only an allowlist of extensions (`.txt`, `.md`, `.png`, `.pdf`, `.csv`, `.json`) is permitted; any other extension is refused before any confirmation prompt.
+- `delete_file` sends files to the Windows Recycle Bin (using the Windows Shell API) rather than permanently deleting them, and refuses to delete directories.
+
+### Exact-match command allowlist
+- `run_command` only executes commands that match an exact allowlist: `ipconfig`, `ipconfig /all`, `python --version`, `python -V`, `dir`, `whoami`, `hostname`.
+- Any prefixes, chained commands (`&&`, `;`), or additional parameters (such as `dir /s` or `python script.py`) are strictly rejected.
+- All external commands run with `shell=False` and a 10-second timeout; outputs exceeding 2,000 characters are truncated.
+- The `dir` command is executed natively in Python by listing the allowed workspace folder, never invoking `cmd.exe`.
+
+### Audit log
+All desktop actions—whether safe, confirmed, denied by user, blocked by policy, or failed—are recorded in `desktop_actions.log` with UTC timestamps, tool names, arguments, decisions, and output.
+
+### Desktop control limits
+- **Prompt injection**: Safe tools (`open_url`, `open_app`, and `list_folder`) run without confirmation, so web content the model reads could trigger them. Confirm-risk tools protect against the dangerous cases (file modifications, command execution, screenshots, and clipboard changes).
+- **Provider privacy**: With Gemini or Mistral, tool results go to the cloud provider; with Ollama they stay local. Avoid `get_clipboard` with sensitive clipboard contents.
 
 ## Files
 
@@ -123,14 +248,15 @@ How the pieces fit together is explained in [ARCHITECTURE.md](ARCHITECTURE.md).
 | `memory.py` | Long-term memory (supports adding, editing, removing, and deduplication) |
 | `config.py` | Settings from `.env` |
 | `voice.py` | Optional speech input and output |
+| `desktop/` | Desktop control package: tool registry, safety checks, audit logger, file, app, and system tools |
 | `test_*.py` | Automated tests |
 
-Created while running: `chat_history.jsonl`, `chats/` (with `.jsonl`, `.meta.json`, and `.docs.json`), `memory.json`, `persona.json`, `workspace/`.
+Created while running: `chat_history.jsonl`, `chats/` (with `.jsonl`, `.meta.json`, and `.docs.json`), `memory.json`, `persona.json`, `workspace/`, `desktop_actions.log`.
 
 ## Run the tests
 
 ```powershell
-python -m unittest test_config test_documents test_web_server test_links test_web_search test_memory test_ollama test_security test_web_fetch test_prompt test_tools test_errors test_history
+python -m unittest test_config test_documents test_web_server test_links test_web_search test_memory test_ollama test_security test_web_fetch test_prompt test_tools test_errors test_history test_desktop test_desktop_files test_desktop_system test_desktop_loop
 ```
 
 ## Known limits

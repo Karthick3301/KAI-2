@@ -104,3 +104,88 @@ class TimezoneTests(unittest.TestCase):
             with self.assertRaises(ValueError) as cm:
                 tools.get_current_date("Asia/Tokyo")
         self.assertIn("pip install tzdata", str(cm.exception))
+
+
+class ReminderToolTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        import tools
+        from reminders import ReminderStore
+
+        self.tools = tools
+        self.tmp_dir = tempfile.mkdtemp()
+        self.store = ReminderStore(Path(self.tmp_dir) / "reminders.json")
+        tools.REMINDER_STORE = self.store
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_set_and_list_reminder(self):
+        res = self.tools.execute_tool("set_reminder", {"message": "drink water", "in_minutes": 10})
+        self.assertIn("Reminder set for", res)
+        self.assertIn("drink water", res)
+
+        list_res = self.tools.execute_tool("list_reminders", {})
+        self.assertIn("drink water", list_res)
+        self.assertIn("Upcoming Reminders", list_res)
+
+    def test_set_reminder_aliases(self):
+        # Test time_str alias and day
+        res = self.tools.execute_tool(
+            "set_reminder",
+            {"message": "interview", "time_str": "09:00", "day": "tomorrow"}
+        )
+        self.assertIn("Reminder set for", res)
+        self.assertIn("interview", res)
+
+        # Test minutes alias
+        res2 = self.tools.execute_tool(
+            "set_reminder",
+            {"message": "stretch", "minutes": 15}
+        )
+        self.assertIn("Reminder set for", res2)
+
+    def test_delete_reminder_with_alias(self):
+        res = self.tools.execute_tool("set_reminder", {"message": "temp item", "in_minutes": 5})
+        import re
+        rem_id = re.search(r"ID: (rem_[a-f0-9]+)", res).group(1)
+
+        # Delete using "id" alias
+        del_res = self.tools.execute_tool("delete_reminder", {"id": rem_id})
+        self.assertIn(f"Reminder {rem_id} deleted", del_res)
+
+        # Verify no longer listed
+        list_res = self.tools.execute_tool("list_reminders", {})
+        self.assertNotIn("temp item", list_res)
+
+    def test_routine_tool(self):
+        res = self.tools.execute_tool(
+            "set_reminder",
+            {"message": "check job portals", "time": "09:00", "frequency": "weekday"}
+        )
+        self.assertIn("Routine 'check job portals' created", res)
+        self.assertIn("weekday at 09:00", res)
+
+        list_res = self.tools.execute_tool("list_reminders", {})
+        self.assertIn("Recurring Routines:", list_res)
+        self.assertIn("check job portals", list_res)
+
+    def test_tools_exposed_to_openai_and_gemini_format(self):
+        openai_tools = self.tools.get_openai_tools()
+        names = [t["function"]["name"] for t in openai_tools]
+        self.assertIn("set_reminder", names)
+        self.assertIn("list_reminders", names)
+        self.assertIn("delete_reminder", names)
+
+        # Check Gemini conversion
+        from assistant import Assistant
+        from config import Config
+        a = Assistant(Config())
+        gemini_tools = a._gemini_tools_payload(openai_tools)
+        self.assertIsNotNone(gemini_tools)
+        g_names = [d["name"] for d in gemini_tools[0]["functionDeclarations"]]
+        self.assertIn("set_reminder", g_names)
+        self.assertIn("list_reminders", g_names)
+        self.assertIn("delete_reminder", g_names)
