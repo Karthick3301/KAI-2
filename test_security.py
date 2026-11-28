@@ -99,6 +99,19 @@ class InjectionTests(unittest.TestCase):
         self.bot.chat("save a note", on_token=lambda t: None)
         self.assertTrue(self.evil.exists())
 
+    def test_web_search_does_not_ask_confirmation(self):
+        def must_not_ask(msg): raise AssertionError("web_search should not ask")
+        self.bot.confirm = must_not_ask
+        self.bot.desktop_confirm = must_not_ask
+        old = tools.TOOLS_REGISTRY["web_search"].func
+        tools.TOOLS_REGISTRY["web_search"].func = lambda query, max_results=5: "1. Result\n   URL: https://example.com"
+        try:
+            self.script(call("web_search", {"query": "recent event"}), say("done"))
+            self.bot.chat("who won?", on_token=lambda t: None)
+        finally:
+            tools.TOOLS_REGISTRY["web_search"].func = old
+        self.assertIn("https://example.com", self.last_tool_result("web_search"))
+
     def test_prompt_warns_model_about_untrusted_pages(self):
         self.assertIn("untrusted", self.bot._build_system_prompt())
 

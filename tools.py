@@ -502,7 +502,7 @@ def web_search(query: str, max_results: int = 5) -> str:
             snippet = snippet[:SNIPPET_CHARS].rstrip() + "..."
         shown += 1
         lines.append(f"{shown}. {title}")
-        lines.append(f"   {link}")
+        lines.append(f"   URL: {link}")
         if snippet:
             lines.append(f"   {snippet}")
         if shown >= count:
