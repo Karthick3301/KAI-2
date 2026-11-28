@@ -382,13 +382,14 @@ html, body {
 }
 
 .card-systems { flex-shrink: 0; }
+.card-activity { flex-shrink: 0; }
 .card-network { flex-shrink: 0; }
 .card-status  { flex-shrink: 0; }
-.tasks-section { flex: 1; min-height: 100px; }
+.tasks-section { flex: 1; min-height: 90px; }
 
 .gauges-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: 8px 6px;
   padding: 10px;
 }
@@ -398,6 +399,47 @@ html, body {
   flex-direction: column;
   align-items: center;
   gap: 3px;
+}
+
+.gauge-block[hidden] {
+  display: none;
+}
+
+.activity-list {
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 112px;
+  overflow-y: auto;
+}
+
+.activity-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  border-bottom: 1px dotted rgba(var(--accent-cyan-rgb), 0.14);
+  padding-bottom: 2px;
+}
+
+.activity-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.activity-label {
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-time {
+  color: var(--text-dim);
+  font-size: 9px;
+  flex-shrink: 0;
 }
 
 .gauge-wrap {

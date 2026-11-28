@@ -89,7 +89,7 @@
           <span id="sysPollIndicator" class="header-tag live">LIVE</span>
         </div>
         <div class="gauges-grid">
-          <div class="gauge-block">
+          <div class="gauge-block" id="cpuGaugeBlock">
             <div class="gauge-wrap">
               <svg class="gauge-svg" viewBox="0 0 100 100">
                 <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
@@ -101,7 +101,7 @@
             </div>
             <span class="gauge-label">CPU</span>
           </div>
-          <div class="gauge-block">
+          <div class="gauge-block" id="memGaugeBlock">
             <div class="gauge-wrap">
               <svg class="gauge-svg" viewBox="0 0 100 100">
                 <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
@@ -113,7 +113,7 @@
             </div>
             <span class="gauge-label">MEMORY</span>
           </div>
-          <div class="gauge-block">
+          <div class="gauge-block" id="gpuGaugeBlock" hidden>
             <div class="gauge-wrap">
               <svg class="gauge-svg" viewBox="0 0 100 100">
                 <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
@@ -125,7 +125,7 @@
             </div>
             <span class="gauge-label">GPU</span>
           </div>
-          <div class="gauge-block">
+          <div class="gauge-block" id="tempGaugeBlock" hidden>
             <div class="gauge-wrap">
               <svg class="gauge-svg" viewBox="0 0 100 100">
                 <circle class="gauge-bg" cx="50" cy="50" r="40"></circle>
@@ -137,6 +137,16 @@
             </div>
             <span class="gauge-label">TEMP</span>
           </div>
+        </div>
+      </section>
+
+      <!-- Card 1b: Recent Activity -->
+      <section class="hud-panel card-activity" aria-label="Recent Activity">
+        <div class="panel-header">
+          <span><span class="accent-bar"></span> RECENT ACTIVITY</span>
+        </div>
+        <div id="recentActivityList" class="activity-list">
+          <div class="tasks-empty">No recent activity</div>
         </div>
       </section>
 

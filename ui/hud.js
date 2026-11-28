@@ -285,11 +285,14 @@
   const netHistory = new Array(28).fill(0);
 
   function updateGauge(circle, textEl, value, unit) {
+    const block = circle && circle.closest ? circle.closest(".gauge-block") : null;
     if (value === null || value === undefined || isNaN(value)) {
+      if (block) block.hidden = true;
       if (textEl) textEl.textContent = "N/A";
       if (circle) circle.style.strokeDashoffset = "251.2";
       return;
     }
+    if (block) block.hidden = false;
     const val = Math.max(0, Math.min(100, Math.round(value)));
     if (textEl) textEl.textContent = `${val}${unit || "%"}`;
     if (circle) circle.style.strokeDashoffset = String(251.2 - (val / 100) * 251.2);
@@ -367,7 +370,39 @@
   setInterval(pollSystem, 2000);
   pollSystem();
 
-  /* ---------- Communications Log ---------- */
+  /* ---------- Communications Log & Recent Activity ---------- */
+  const recentActivities = [];
+
+  function formatActivityLabel(raw) {
+    const m = String(raw || "").match(/^Using tool (\w+)\(/);
+    if (m) return `Tool: ${m[1]}`;
+    return String(raw || "").trim();
+  }
+
+  function addRecentActivity(label, timeStr) {
+    const listEl = $("recentActivityList");
+    if (!listEl) return;
+    const clean = formatActivityLabel(label);
+    if (!clean) return;
+    recentActivities.unshift({ label: clean, time: timeStr || formatTime() });
+    if (recentActivities.length > 5) recentActivities.length = 5;
+
+    listEl.innerHTML = "";
+    recentActivities.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "activity-row";
+      const lbl = document.createElement("span");
+      lbl.className = "activity-label";
+      lbl.textContent = item.label;
+      lbl.title = item.label;
+      const tm = document.createElement("span");
+      tm.className = "activity-time";
+      tm.textContent = item.time;
+      row.append(lbl, tm);
+      listEl.appendChild(row);
+    });
+  }
+
   function formatTime() {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
@@ -1206,6 +1241,9 @@
             if ($("chatLog")) $("chatLog").scrollTop = $("chatLog").scrollHeight;
           } else if (ev.type === "event") {
             if ($("orbLabel")) $("orbLabel").textContent = ev.text.toUpperCase();
+            if (/^Using tool /i.test(ev.text || "")) {
+              addRecentActivity(ev.text);
+            }
           } else if (ev.type === "confirm") {
             appendApprovalCard(ev);
           } else if (ev.type === "done") {
@@ -1259,9 +1297,11 @@
           if (initialNotificationsLoaded || n.status === "missed") {
             if (n.status === "fired") {
               appendMessage("KAI", `🔔 [REMINDER] ${n.message}`);
+              addRecentActivity(`Reminder: ${n.message}`);
               chime = true;
             } else if (n.status === "missed") {
               appendMessage("SYSTEM", `⚠️ ${n.text}`);
+              addRecentActivity(`Missed: ${n.text}`);
               chime = true;
             }
           }
