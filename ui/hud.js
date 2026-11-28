@@ -1254,9 +1254,13 @@
           } else if (ev.type === "confirm") {
             appendApprovalCard(ev);
           } else if (ev.type === "done") {
-            if (firstToken) {
+            if (firstToken || (ev.reply && ev.reply !== fullReply)) {
               fullReply = ev.reply || "";
               renderMessageBody(replyBody, fullReply);
+            }
+            if (Array.isArray(ev.sources) && ev.sources.length && window.KaiMarkdown && typeof window.KaiMarkdown.renderSourcesRow === "function") {
+              window.KaiMarkdown.renderSourcesRow(replyBody.parentElement, ev.sources);
+              if ($("chatLog")) $("chatLog").scrollTop = $("chatLog").scrollHeight;
             }
             playKaiChime();
           } else if (ev.type === "error") {

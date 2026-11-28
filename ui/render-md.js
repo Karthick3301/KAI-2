@@ -201,6 +201,77 @@
     });
   }
 
+  function renderSourcesRow(container, sources) {
+    if (!container) return;
+    const existing = container.querySelector(".sources-row");
+    if (existing) existing.remove();
+    if (!Array.isArray(sources) || sources.length === 0) return;
+
+    const seen = new Set();
+    const valid = [];
+    for (let i = 0; i < sources.length; i++) {
+      const s = sources[i];
+      if (!s || typeof s !== "object") continue;
+      const url = String(s.url || "").trim();
+      if (!isSafeHttpUrl(url) || seen.has(url)) continue;
+      seen.add(url);
+      valid.push({
+        url: url,
+        title: String(s.title || "").replace(/\s+/g, " ").trim(),
+      });
+      if (valid.length >= 5) break;
+    }
+    if (valid.length === 0) return;
+
+    const row = document.createElement("div");
+    row.className = "sources-row";
+    const label = document.createElement("span");
+    label.className = "sources-label";
+    label.textContent = "SOURCES";
+    const chips = document.createElement("div");
+    chips.className = "sources-chips";
+
+    for (let i = 0; i < valid.length; i++) {
+      const item = valid[i];
+      let domain = "";
+      try {
+        domain = new URL(item.url).hostname.replace(/^www\./i, "");
+      } catch (e) {
+        domain = item.url;
+      }
+      let shortTitle = item.title;
+      if (shortTitle.length > 34) {
+        shortTitle = shortTitle.slice(0, 31).trimEnd() + "...";
+      }
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "source-chip";
+      btn.title = item.title ? item.title + " (" + item.url + ")" : item.url;
+
+      const domSpan = document.createElement("span");
+      domSpan.className = "source-domain";
+      domSpan.textContent = domain;
+      btn.appendChild(domSpan);
+
+      if (shortTitle && shortTitle.toLowerCase() !== domain.toLowerCase()) {
+        const titleSpan = document.createElement("span");
+        titleSpan.className = "source-title";
+        titleSpan.textContent = shortTitle;
+        btn.appendChild(titleSpan);
+      }
+
+      btn.addEventListener("click", function () {
+        openExternalUrl(item.url);
+      });
+      chips.appendChild(btn);
+    }
+
+    row.appendChild(label);
+    row.appendChild(chips);
+    container.appendChild(row);
+  }
+
   const api = {
     escapeHtml,
     isSafeHttpUrl,
@@ -209,6 +280,7 @@
     renderToElement,
     openExternalUrl,
     installLinkHandler,
+    renderSourcesRow,
   };
 
   if (typeof module !== "undefined" && module.exports) {

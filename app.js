@@ -624,7 +624,19 @@ async function stream(path, body) {
             bubble.textContent = "";
             firstToken = false;
           }
-          if (!bubble && ev.reply) { finishSteps(); addAssistant(ev.reply, clock()); speakReply(ev.reply); } else speakFlush();
+          if (bubble && ev.reply && ev.reply !== buffer) {
+            fill(bubble, ev.reply);
+          }
+          if (!bubble && ev.reply) { finishSteps(); bubble = addAssistant(ev.reply, clock()); speakReply(ev.reply); } else speakFlush();
+          if (bubble && Array.isArray(ev.sources) && ev.sources.length && window.KaiMarkdown && typeof window.KaiMarkdown.renderSourcesRow === "function") {
+            const bodyWrap = bubble.parentElement;
+            if (bodyWrap) {
+              const acts = bodyWrap.querySelector(".acts");
+              window.KaiMarkdown.renderSourcesRow(bodyWrap, ev.sources);
+              const srcRow = bodyWrap.querySelector(".sources-row");
+              if (srcRow && acts) bodyWrap.insertBefore(srcRow, acts);
+            }
+          }
           playJarvisChime();
           showChips(lastPrompt, ev.reply || buffer);
         } else if (ev.type === "error") {

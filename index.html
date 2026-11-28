@@ -430,6 +430,13 @@
   details.steps li b { color: var(--ink); font-weight: 600; }
   .chip { align-self: center; font-size: 13px; color: var(--muted); border: 1px dashed var(--line); border-radius: 999px; padding: 3px 14px; overflow-wrap: anywhere; max-width: 100%; text-align: center; }
   .chip.err { color: #b3261e; border-color: #b3261e; border-style: solid; }
+  .sources-row { margin-top: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .sources-label { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; color: var(--muted); }
+  .sources-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .source-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 240px; padding: 3px 10px; font-size: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+  .source-chip:hover { border-color: var(--accent); color: var(--accent); }
+  .source-domain { font-weight: 600; flex-shrink: 0; }
+  .source-title { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .confirm { margin-left: 40px; background: var(--amber-soft); border: 1px solid var(--amber); border-radius: 14px; padding: 12px 14px; color: var(--ink); }
   .confirm p { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }

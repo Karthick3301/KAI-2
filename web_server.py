@@ -1230,7 +1230,27 @@ class Handler(BaseHTTPRequestHandler):
                     on_event=handle_event,
                     **extra,
                 )
-                send({"type": "done", "reply": reply})
+                done_payload: Dict[str, Any] = {"type": "done", "reply": reply}
+                raw_sources = getattr(assistant, "_last_turn_sources", None) or []
+                clean_sources: List[Dict[str, str]] = []
+                seen_urls = set()
+                for src in raw_sources:
+                    if not isinstance(src, dict):
+                        continue
+                    url = str(src.get("url") or "").strip()
+                    if not url.lower().startswith(("http://", "https://")) or url in seen_urls:
+                        continue
+                    seen_urls.add(url)
+                    clean_sources.append({
+                        "title": str(src.get("title") or url).strip(),
+                        "url": url,
+                        "snippet": str(src.get("snippet") or "").strip(),
+                    })
+                    if len(clean_sources) >= 5:
+                        break
+                if clean_sources:
+                    done_payload["sources"] = clean_sources
+                send(done_payload)
             except Exception as exc:  # the assistant handles most errors itself
                 send({"type": "error", "text": f"{type(exc).__name__}: {exc}"})
             finally:

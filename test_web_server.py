@@ -711,6 +711,37 @@ class ActivityTests(ServerCase):
         self.assertEqual(data[0]["label"], "Current time")
         self.assertEqual(data[0]["status"], "ok")
 
+    def test_chat_done_event_sources_field_and_cleaned_activity(self):
+        state = self.server.state
+        state.record_tool_activity("web_search", {"query": "hi do you actor vijay"}, status="ok")
+        self.assertEqual(state.get_activity()[0]["label"], "Web search: actor vijay")
+
+        # Without sources: "sources" key is absent from done payload
+        state.assistant._last_turn_sources = []
+        resp, raw = self.request("POST", "/api/chat", {"message": "hello"})
+        self.assertEqual(resp.status, 200)
+        events = [json.loads(line[6:]) for line in raw.decode("utf-8").splitlines() if line.startswith("data: ")]
+        done_ev = [e for e in events if e.get("type") == "done"][-1]
+        self.assertNotIn("sources", done_ev)
+
+        # With sources (including duplicate and non-http): present, deduped, http/https only
+        state.assistant._last_turn_sources = [
+            {"title": "Vijay Bio", "url": "https://example.com/vijay", "snippet": "Actor"},
+            {"title": "Vijay Dup", "url": "https://example.com/vijay", "snippet": "Dup"},
+            {"title": "Bad", "url": "javascript:alert(1)", "snippet": "No"},
+            {"title": "News", "url": "https://news.example.com/2", "snippet": "Update"},
+        ]
+        resp, raw = self.request("POST", "/api/chat", {"message": "actor vijay"})
+        self.assertEqual(resp.status, 200)
+        events = [json.loads(line[6:]) for line in raw.decode("utf-8").splitlines() if line.startswith("data: ")]
+        done_ev = [e for e in events if e.get("type") == "done"][-1]
+        self.assertIn("sources", done_ev)
+        self.assertEqual(len(done_ev["sources"]), 2)
+        self.assertEqual([s["url"] for s in done_ev["sources"]], [
+            "https://example.com/vijay",
+            "https://news.example.com/2",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
