@@ -112,8 +112,20 @@ class Assistant:
         # Set by the interface (CLI, website...) to ask the user yes/no. None means "always say no".
         self.confirm: Optional[Callable[[str], bool]] = None
         self.desktop_confirm: Optional[Callable[[str], bool]] = None
+        self.on_tool_activity: Optional[Callable[[str, Dict[str, Any], str], None]] = None
         self._transient_context: Optional[str] = None
         self._ensure_system_message()
+
+    def _notify_tool_activity(self, name: str, arguments: Dict[str, Any], result: str) -> None:
+        if not self.on_tool_activity:
+            return
+        text = str(result or "")
+        failed = (
+            text.startswith(("Error:", "Blocked:", "Tool '"))
+            or "No results found" in text
+            or "No usable results found" in text
+        )
+        self.on_tool_activity(name, arguments, "failed" if failed else "ok")
 
     def _build_system_prompt(self) -> str:
         parts = [self.persona.build_system_prompt()]
@@ -907,6 +919,7 @@ class Assistant:
         if on_event:
             on_event(f"Using tool web_search({json.dumps(arguments, ensure_ascii=False)})")
         result = execute_tool("web_search", arguments, confirm_handler=None)
+        self._notify_tool_activity("web_search", arguments, result)
         call_id = f"call_{uuid.uuid4().hex[:12]}"
         self.chat_history.add_message(
             Message(
@@ -1063,6 +1076,7 @@ class Assistant:
                         )
                     else:
                         result = execute_tool(name, arguments, confirm_handler=desktop_handler)
+                    self._notify_tool_activity(name, arguments, result)
                     self.chat_history.add_message(Message(
                         role="tool",
                         content=result,

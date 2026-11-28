@@ -175,6 +175,83 @@ def get_extended_system_stats() -> Dict[str, Any]:
     return stats
 
 
+MAX_ACTIVITY_ITEMS = 10
+MAX_ACTIVITY_LABEL_CHARS = 60
+_FILE_ACTIVITY_LABELS = {
+    "read_file": "Read file",
+    "write_file": "Write file",
+    "list_files": "List files",
+    "create_file": "Create file",
+    "move_file": "Move file",
+    "list_folder": "List folder",
+    "delete_file": "Delete file",
+    "open_file": "Open file",
+}
+
+
+def _truncate_activity_label(label: str, limit: int = MAX_ACTIVITY_LABEL_CHARS) -> str:
+    cleaned = " ".join(str(label or "").split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 3].rstrip() + "..."
+
+
+def _format_tool_activity_label(tool_name: str, arguments: Optional[Dict[str, Any]] = None) -> str:
+    args = arguments if isinstance(arguments, dict) else {}
+    name = str(tool_name or "").strip()
+    if name == "web_search":
+        q = str(args.get("query") or "").strip()
+        return _truncate_activity_label(f"Web search: {q}" if q else "Web search")
+    if name == "web_fetch":
+        url = str(args.get("url") or "").strip()
+        return _truncate_activity_label(f"Web fetch: {url}" if url else "Web fetch")
+    if name in _FILE_ACTIVITY_LABELS:
+        prefix = _FILE_ACTIVITY_LABELS[name]
+        raw_path = ""
+        for key in ("path", "filepath", "file_path", "folder", "src", "source", "target", "destination"):
+            val = args.get(key)
+            if isinstance(val, str) and val.strip():
+                raw_path = val.strip()
+                break
+        if raw_path:
+            base = raw_path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or raw_path
+            return _truncate_activity_label(f"{prefix}: {base}")
+        return _truncate_activity_label(prefix)
+    if name == "get_clipboard":
+        return "Get clipboard"
+    if name == "set_clipboard":
+        return "Set clipboard"
+    if name == "open_app":
+        app = str(args.get("app_name") or args.get("name") or args.get("app") or "").strip()
+        return _truncate_activity_label(f"Open app: {app}" if app else "Open app")
+    if name == "open_url":
+        url = str(args.get("url") or "").strip()
+        return _truncate_activity_label(f"Open URL: {url}" if url else "Open URL")
+    if name == "take_screenshot":
+        return "Take screenshot"
+    if name == "run_command":
+        cmd = str(args.get("command") or "").strip()
+        return _truncate_activity_label(f"Run command: {cmd}" if cmd else "Run command")
+    if name == "set_reminder":
+        msg = str(args.get("message") or "").strip()
+        return _truncate_activity_label(f"Reminder: {msg}" if msg else "Set reminder")
+    if name == "list_reminders":
+        return "List reminders"
+    if name == "delete_reminder":
+        return "Delete reminder"
+    if name == "remember":
+        return "Save memory"
+    if name == "recall_memory":
+        return "Recall memory"
+    if name == "get_current_time":
+        return "Current time"
+    if name == "get_current_date":
+        return "Current date"
+    if name == "calculate":
+        return "Calculate"
+    return _truncate_activity_label(name.replace("_", " ").capitalize() or "Tool")
+
+
 class KaiState:
     """Everything the server shares: the assistant, a 'busy' lock and pending approvals."""
 
@@ -185,6 +262,10 @@ class KaiState:
         self.busy = threading.Lock()
         self.pending: Dict[str, Dict[str, Any]] = {}
         self.pending_lock = threading.Lock()
+        self.activities: List[Dict[str, Any]] = []
+        self._activity_lock = threading.Lock()
+        if hasattr(assistant, "on_tool_activity"):
+            assistant.on_tool_activity = self.record_tool_activity
 
         from reminders import NotificationQueue, ReminderScheduler, ReminderStore, get_default_reminders_path
         import tools
@@ -201,8 +282,51 @@ class KaiState:
         self.voice_enabled = bool(getattr(getattr(assistant, "app_config", None), "voice_enabled", False))
         self.voice_pipeline: Optional[Any] = None
 
+    def record_activity(self, label: str, status: str = "ok", time_str: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        clean = _truncate_activity_label(label)
+        if not clean:
+            return None
+        entry = {
+            "time": time_str or time.strftime("%H:%M:%S"),
+            "label": clean,
+            "status": "failed" if status == "failed" else "ok",
+        }
+        with self._activity_lock:
+            self.activities.insert(0, entry)
+            if len(self.activities) > MAX_ACTIVITY_ITEMS:
+                del self.activities[MAX_ACTIVITY_ITEMS:]
+        return dict(entry)
+
+    def record_tool_activity(self, tool_name: str, arguments: Optional[Dict[str, Any]] = None, status: str = "ok") -> Optional[Dict[str, Any]]:
+        label = _format_tool_activity_label(tool_name, arguments)
+        return self.record_activity(label, status=status)
+
+    def record_using_tool_event(self, event_text: str, status: str = "ok") -> Optional[Dict[str, Any]]:
+        text = str(event_text or "").strip()
+        if not text.startswith("Using tool ") or "(" not in text or not text.endswith(")"):
+            return None
+        head, _, tail = text[len("Using tool "):].partition("(")
+        tool_name = head.strip()
+        raw_args = tail[:-1].strip()
+        try:
+            parsed = json.loads(raw_args) if raw_args else {}
+        except json.JSONDecodeError:
+            parsed = {}
+        return self.record_tool_activity(tool_name, parsed if isinstance(parsed, dict) else {}, status=status)
+
+    def get_activity(self) -> List[Dict[str, Any]]:
+        with self._activity_lock:
+            return [dict(item) for item in self.activities]
+
     def _on_reminder_notify(self, event: Dict[str, Any]) -> None:
-        """Speak fired/missed reminders when server voice is enabled and unmuted."""
+        """Record reminder activity and speak fired/missed reminders when voice is enabled."""
+        ev_status = str(event.get("status") or "").lower()
+        msg_text = str(event.get("message") or event.get("text") or "").strip()
+        if ev_status == "fired" and msg_text:
+            self.record_activity(f"Reminder: {msg_text}", status="ok")
+        elif ev_status == "missed" and msg_text:
+            self.record_activity(f"Missed reminder: {msg_text}", status="failed")
+
         text = str(event.get("text") or "").strip()
         if not text or not self.voice_enabled:
             return
@@ -632,6 +756,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/state":
             return self._json(self._snapshot())
+        if path == "/api/activity":
+            return self._json(self.state.get_activity())
         if path == "/api/system":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if qs.get("extended", ["0"])[0] in ("1", "true", "yes"):
@@ -756,6 +882,7 @@ class Handler(BaseHTTPRequestHandler):
                     day=data.get("day"),
                 )
                 rem = self.state.reminder_store.add_reminder(msg, due)
+                self.state.record_activity(f"Reminder created: {msg}", status="ok")
                 return self._json({"success": True, "reminder": rem.to_dict()})
             except Exception as exc:
                 return self._json({"error": str(exc)}, 400)
@@ -1091,10 +1218,15 @@ class Handler(BaseHTTPRequestHandler):
                 sig = inspect.signature(assistant.chat)
                 if "is_cancelled" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
                     extra["is_cancelled"] = lambda: not alive
+                def handle_event(text: str) -> None:
+                    if not hasattr(assistant, "on_tool_activity") and str(text or "").startswith("Using tool "):
+                        self.state.record_using_tool_event(text)
+                    send({"type": "event", "text": text})
+
                 reply = assistant.chat(
                     message,
                     on_token=lambda piece: send({"type": "token", "text": piece}),
-                    on_event=lambda text: send({"type": "event", "text": text}),
+                    on_event=handle_event,
                     **extra,
                 )
                 send({"type": "done", "reply": reply})

@@ -655,5 +655,62 @@ class OpenUrlTests(ServerCase):
             mock_open.assert_not_called()
 
 
+class ActivityTests(ServerCase):
+    def test_record_tool_activity_caps_truncates_and_sanitizes(self):
+        state = self.server.state
+        # Record 12 items; only last 10 should remain, newest first
+        for i in range(12):
+            state.record_tool_activity("web_search", {"query": f"query number {i}"}, status="ok")
+
+        items = state.get_activity()
+        self.assertEqual(len(items), web_server.MAX_ACTIVITY_ITEMS)
+        self.assertEqual(items[0]["label"], "Web search: query number 11")
+        self.assertEqual(items[0]["status"], "ok")
+        self.assertRegex(items[0]["time"], r"^\d{2}:\d{2}:\d{2}$")
+
+        # Long query is truncated to <= 60 chars
+        state.record_tool_activity("web_search", {"query": "x" * 100}, status="failed")
+        latest = state.get_activity()[0]
+        self.assertLessEqual(len(latest["label"]), 60)
+        self.assertTrue(latest["label"].endswith("..."))
+        self.assertEqual(latest["status"], "failed")
+
+        # File and desktop tools never include file contents or clipboard text
+        state.record_tool_activity(
+            "write_file",
+            {"path": "C:/secret/folder/notes.txt", "content": "TOP_SECRET_CONTENT"},
+            status="ok",
+        )
+        state.record_tool_activity(
+            "set_clipboard",
+            {"text": "PRIVATE_CLIPBOARD_PASSWORD"},
+            status="ok",
+        )
+        labels = [item["label"] for item in state.get_activity()]
+        self.assertEqual(labels[0], "Set clipboard")
+        self.assertEqual(labels[1], "Write file: notes.txt")
+        joined = " ".join(labels)
+        self.assertNotIn("TOP_SECRET_CONTENT", joined)
+        self.assertNotIn("PRIVATE_CLIPBOARD_PASSWORD", joined)
+        self.assertNotIn("C:/secret/folder", joined)
+
+    def test_get_activity_endpoint_and_chat_tool_event(self):
+        resp, raw = self.request("GET", "/api/activity")
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(raw), [])
+
+        # FakeAssistant emits "Using tool get_current_time({})"
+        resp, _ = self.request("POST", "/api/chat", {"message": "what time is it?"})
+        self.assertEqual(resp.status, 200)
+
+        resp, raw = self.request("GET", "/api/activity")
+        self.assertEqual(resp.status, 200)
+        data = json.loads(raw)
+        self.assertIsInstance(data, list)
+        self.assertEqual(len(data), 1)
+        self.assertEqual(data[0]["label"], "Current time")
+        self.assertEqual(data[0]["status"], "ok")
+
+
 if __name__ == "__main__":
     unittest.main()
