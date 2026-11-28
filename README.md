@@ -14,9 +14,9 @@ It can search the web, read your documents, use tools, and remember facts you gi
 - Streaming replies, in the terminal or in the browser
 - Three providers: Ollama (local, for example `qwen2.5:7b`), Gemini, Mistral
 - Tools the model can call: time and date, calculator, read/write files (inside `workspace/` only), web search, read a web page, remember and recall facts
-- Web search with no API key (DuckDuckGo through the `ddgs` package)
+- Web search with no API key (DuckDuckGo through the `ddgs` package). KAI is instructed to search without asking for questions about people, events, or recent facts and to include source links (results can vary by model)
 - Long-term memory in `memory.json`. KAI is told to claim only what is saved there, not to invent shared history
-- KAI is told not to claim abilities it does not have (reminders, calls, email)
+- KAI is told not to claim abilities it does not have (calls, email)
 
 **Website** (`python web_server.py`)
 - Chat page with live replies, bold text, lists, code blocks with language badges and "Copy code" buttons, and clickable links
@@ -235,19 +235,22 @@ How the pieces fit together is explained in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | File | What it does |
 |---|---|
-| `main.py` | Terminal app |
+| `main.py` | Terminal app and launcher entrypoint |
+| `launcher.py` | Port check, server startup wait, and browser/desktop window launcher |
 | `web_server.py` | Local web server (Python standard library only) |
-| `index.html`, `app.js` | Website UI: chat interface, streaming, model picker, search, markdown renderer, visual memory editor |
+| `index.html`, `app.js` | Classic website UI: chat interface, streaming, model picker, search, markdown renderer, visual memory editor |
+| `ui/` | Tactical HUD interface (`hud.html`, `hud.css`, `hud.js`) |
 | `assistant.py` | The core: providers, streaming, tool loop, safety checks (imports `history.py`, `retry.py`, `links.py`) |
 | `history.py` | Messages, repair, truncation, Gemini sanitizing |
 | `retry.py` | HTTP retry with backoff |
 | `links.py` | Plain-text link flattening |
 | `tools.py` | Tools the model can call |
+| `reminders.py` | Background scheduler, time parser, and persistent storage for reminders and routines |
 | `documents.py` | Reads PDF/Word/text files and finds the passages that match a question |
 | `chat_store.py` | Saved chats for the website (supports pinning, renaming, and metadata) |
 | `memory.py` | Long-term memory (supports adding, editing, removing, and deduplication) |
 | `config.py` | Settings from `.env` |
-| `voice.py` | Optional speech input and output |
+| `voice/` | Optional speech input and output (`pipeline.py`, `stt.py`, `tts.py`, `wake.py`, `audio.py`, `legacy.py`) |
 | `desktop/` | Desktop control package: tool registry, safety checks, audit logger, file, app, and system tools |
 | `test_*.py` | Automated tests |
 
@@ -256,7 +259,7 @@ Created while running: `chat_history.jsonl`, `chats/` (with `.jsonl`, `.meta.jso
 ## Run the tests
 
 ```powershell
-python -m unittest test_config test_documents test_web_server test_links test_web_search test_memory test_ollama test_security test_web_fetch test_prompt test_tools test_errors test_history test_desktop test_desktop_files test_desktop_system test_desktop_loop
+python -m unittest
 ```
 
 ## Known limits
