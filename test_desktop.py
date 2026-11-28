@@ -327,6 +327,37 @@ class OpenAppTests(unittest.TestCase):
         result = open_app("")
         self.assertEqual(result, "Error: Application name is required.")
 
+    def test_foreground_helpers(self) -> None:
+        from desktop.tools import (
+            _bring_app_to_front,
+            _bring_hwnd_to_front,
+            _find_hwnds_for_executable,
+            _grant_foreground_permission,
+        )
+
+        # 1. Test _grant_foreground_permission handles execution gracefully
+        _grant_foreground_permission()
+
+        # 2. Test _bring_hwnd_to_front with mocked user32
+        with mock.patch("ctypes.windll.user32") as mock_user32:
+            _bring_hwnd_to_front(12345)
+            mock_user32.ShowWindow.assert_called_once_with(12345, 9)
+            mock_user32.BringWindowToTop.assert_called_once_with(12345)
+            mock_user32.SetForegroundWindow.assert_called_once_with(12345)
+
+        # 3. Test _bring_app_to_front when windows are found
+        with mock.patch("desktop.tools._find_hwnds_for_executable", return_value=[9999]) as mock_find, \
+             mock.patch("desktop.tools._bring_hwnd_to_front") as mock_bring:
+            res = _bring_app_to_front("notepad.exe", max_retries=1)
+            self.assertTrue(res)
+            mock_find.assert_called_once_with("notepad.exe")
+            mock_bring.assert_called_once_with(9999)
+
+        # 4. Test non-win32 platform returns empty/False
+        with mock.patch("sys.platform", "linux"):
+            self.assertEqual(_find_hwnds_for_executable("notepad.exe"), [])
+            self.assertFalse(_bring_app_to_front("notepad.exe"))
+
 
 class ExecutionDispatcherTests(unittest.TestCase):
     def setUp(self) -> None:

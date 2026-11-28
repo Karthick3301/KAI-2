@@ -26,6 +26,7 @@ from desktop import (
     get_tool,
     list_folder,
     move_file,
+    open_file,
     resolve_safe_path,
     set_allowed_folder,
 )
@@ -382,6 +383,114 @@ class ExecutionDispatcherIntegrationTests(BaseFileToolTestCase):
         )
         self.assertEqual(res, "Moved to Recycle Bin: doomed.txt")
         self.mock_recycle_bin.assert_called_once_with(target)
+
+
+class OpenFileTests(BaseFileToolTestCase):
+    """Tests for open_file tool with mocked os.startfile."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.logger = DesktopLogger(log_file=self.workspace_path / "test_open_file.log")
+
+    def test_open_file_tool_registered(self) -> None:
+        tool = get_tool("open_file")
+        self.assertIsNotNone(tool)
+        self.assertEqual(tool.risk_level, RiskLevel.CONFIRM)
+        self.assertTrue(hasattr(open_file, "validate"))
+
+    def test_open_file_pre_validation_disallowed_extensions(self) -> None:
+        disallowed = ["script.py", "malware.exe", "batch.bat", "shell.sh", "doc.docx", "data.bin", "no_ext"]
+        for filename in disallowed:
+            valid, err = open_file.validate({"file_path": filename})
+            self.assertFalse(valid, f"Should reject {filename}")
+            self.assertIn("not permitted", err)
+
+            # execute_desktop_tool should reject before prompting user
+            must_not_call = mock.Mock()
+            res = execute_desktop_tool("open_file", {"file_path": filename}, confirm_handler=must_not_call, logger=self.logger)
+            self.assertIn("not permitted", res)
+            must_not_call.assert_not_called()
+
+    def test_open_file_pre_validation_allowed_extensions(self) -> None:
+        allowed_exts = [".txt", ".md", ".png", ".pdf", ".csv", ".json"]
+        for ext in allowed_exts:
+            valid, err = open_file.validate({"file_path": f"document{ext}"})
+            self.assertTrue(valid, f"Should accept {ext}")
+            self.assertEqual(err, "")
+
+    def test_open_file_pre_validation_path_traversal_and_empty(self) -> None:
+        valid, err = open_file.validate({"file_path": ""})
+        self.assertFalse(valid)
+        self.assertIn("required", err)
+
+        valid, err = open_file.validate({"file_path": "../secret.txt"})
+        self.assertFalse(valid)
+        self.assertIn("outside the allowed folder", err)
+
+    @mock.patch("os.startfile", create=True)
+    def test_open_file_missing_file_returns_error(self, mock_startfile: mock.MagicMock) -> None:
+        res = open_file("missing.txt")
+        self.assertIn("does not exist", res)
+        mock_startfile.assert_not_called()
+
+    @mock.patch("os.startfile", create=True)
+    def test_open_file_directory_returns_error(self, mock_startfile: mock.MagicMock) -> None:
+        (self.workspace_path / "folder.json").mkdir()
+        res = open_file("folder.json")
+        self.assertIn("not a regular file", res)
+        mock_startfile.assert_not_called()
+
+    @mock.patch("os.startfile", create=True)
+    def test_open_file_approved_calls_startfile(self, mock_startfile: mock.MagicMock) -> None:
+        target = self.workspace_path / "report.md"
+        target.write_text("# KAI Report", encoding="utf-8")
+
+        res = execute_desktop_tool(
+            "open_file",
+            {"file_path": "report.md"},
+            confirm_handler=lambda msg: True,
+            logger=self.logger,
+        )
+        self.assertEqual(res, "Opened file: report.md")
+        mock_startfile.assert_called_once_with(str(target.resolve()))
+
+        logs = self.logger.get_history()
+        self.assertEqual(logs[-1].decision, "SUCCESS")
+
+    @mock.patch("os.startfile", create=True)
+    def test_open_file_denied_by_user_is_blocked(self, mock_startfile: mock.MagicMock) -> None:
+        target = self.workspace_path / "data.csv"
+        target.write_text("x,y\n1,2", encoding="utf-8")
+
+        res = execute_desktop_tool(
+            "open_file",
+            {"file_path": "data.csv"},
+            confirm_handler=lambda msg: False,
+            logger=self.logger,
+        )
+        self.assertTrue(res.startswith("Blocked:"))
+        mock_startfile.assert_not_called()
+
+        logs = self.logger.get_history()
+        self.assertEqual(logs[-1].decision, "DENIED")
+
+    @mock.patch("os.startfile", create=True)
+    def test_open_file_strips_whitespace(self, mock_startfile: mock.MagicMock) -> None:
+        target = self.workspace_path / "notes.txt"
+        target.write_text("hello", encoding="utf-8")
+
+        res = open_file("  notes.txt  ")
+        self.assertEqual(res, "Opened file: notes.txt")
+        mock_startfile.assert_called_once_with(str(target.resolve()))
+
+    @mock.patch("os.startfile", create=True, side_effect=OSError("Application launch failed"))
+    def test_open_file_startfile_exception_returns_error(self, mock_startfile: mock.MagicMock) -> None:
+        target = self.workspace_path / "image.png"
+        target.write_bytes(b"\x89PNG")
+
+        res = open_file("image.png")
+        self.assertIn("Failed to open file 'image.png'", res)
+        mock_startfile.assert_called_once_with(str(target.resolve()))
 
 
 if __name__ == "__main__":

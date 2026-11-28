@@ -31,6 +31,7 @@ from desktop.file_tools import (
     get_allowed_folder,
     list_folder,
     move_file,
+    open_file,
     resolve_safe_path,
     set_allowed_folder,
 )
@@ -184,6 +185,7 @@ __all__ = [
     "move_file",
     "list_folder",
     "delete_file",
+    "open_file",
     "resolve_safe_path",
     "set_allowed_folder",
     "get_allowed_folder",

@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from desktop.registry import DesktopRegistry, RiskLevel, register_tool, registry as default_registry
 
@@ -107,8 +107,9 @@ def create_file(file_path: str, content: str = "") -> str:
     Create a new file with content in the allowed folder.
     Refuses if the file already exists.
     """
+    cleaned = file_path.strip()
     try:
-        path = resolve_safe_path(file_path)
+        path = resolve_safe_path(cleaned)
     except ValueError as exc:
         return f"Error: {exc}"
 
@@ -197,8 +198,9 @@ def delete_file(file_path: str) -> str:
     Move a file to the Windows Recycle Bin instead of deleting permanently.
     Refuses directories.
     """
+    cleaned = file_path.strip()
     try:
-        path = resolve_safe_path(file_path)
+        path = resolve_safe_path(cleaned)
     except ValueError as exc:
         return f"Error: {exc}"
 
@@ -220,6 +222,67 @@ def delete_file(file_path: str) -> str:
         return f"Moved to Recycle Bin: {rel}"
     except Exception as exc:
         return f"Error: Failed to move '{file_path}' to Recycle Bin: {exc}"
+
+
+ALLOWED_OPEN_FILE_EXTENSIONS = {".txt", ".md", ".png", ".pdf", ".csv", ".json"}
+
+
+def validate_open_file_args(args: Dict[str, Any]) -> Tuple[bool, str]:
+    """Validate open_file arguments before user confirmation."""
+    file_path = args.get("file_path")
+    if not file_path or not isinstance(file_path, str) or not file_path.strip():
+        return False, "Error: File path is required."
+
+    cleaned = file_path.strip()
+    try:
+        path = resolve_safe_path(cleaned)
+    except ValueError as exc:
+        return False, f"Error: {exc}"
+
+    ext = path.suffix.lower()
+    if ext not in ALLOWED_OPEN_FILE_EXTENSIONS:
+        allowed = ", ".join(f"'{e}'" for e in sorted(ALLOWED_OPEN_FILE_EXTENSIONS))
+        return (
+            False,
+            f"Error: File extension '{ext}' is not permitted. "
+            f"Allowed extensions are: {allowed}",
+        )
+
+    return True, ""
+
+
+def open_file(file_path: str) -> str:
+    """
+    Open an allowlisted workspace file (.txt, .md, .png, .pdf, .csv, .json)
+    using the default system application via os.startfile.
+    """
+    valid, err = validate_open_file_args({"file_path": file_path})
+    if not valid:
+        return err
+
+    cleaned = file_path.strip()
+    try:
+        path = resolve_safe_path(cleaned)
+    except ValueError as exc:
+        return f"Error: {exc}"
+
+    if not path.exists():
+        rel = _get_relative_path(path)
+        return f"Error: File '{rel}' does not exist."
+
+    if not path.is_file():
+        rel = _get_relative_path(path)
+        return f"Error: '{rel}' is not a regular file."
+
+    try:
+        os.startfile(str(path))
+        rel = _get_relative_path(path)
+        return f"Opened file: {rel}"
+    except Exception as exc:
+        return f"Error: Failed to open file '{file_path}': {exc}"
+
+
+open_file.validate = validate_open_file_args
 
 
 # --- Registration Helper ---
@@ -294,6 +357,20 @@ def register_file_tools(reg: Optional[DesktopRegistry] = None) -> None:
             "file_path": {
                 "type": "string",
                 "description": "Path of the file to move to Recycle Bin",
+                "required": True,
+            }
+        },
+    )
+
+    active_reg.register(
+        open_file,
+        name="open_file",
+        risk_level=RiskLevel.CONFIRM,
+        description="Open an allowlisted workspace file (.txt, .md, .png, .pdf, .csv, .json) in its default application.",
+        parameters={
+            "file_path": {
+                "type": "string",
+                "description": "Relative path of the workspace file to open",
                 "required": True,
             }
         },

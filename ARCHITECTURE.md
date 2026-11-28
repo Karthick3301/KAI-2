@@ -44,6 +44,7 @@ One idea runs through everything: **`assistant.py` is the only place that talks 
 | `chat_store.py` | Saved chats for the website in `chats/` (`ChatStore`, supports timestamp sorting, metadata `.meta.json` for custom titles and pinned status). |
 | `documents.py` | Reads PDF, Word and text files, splits them into chunks and picks the useful ones (`ChatDocuments`). |
 | `voice.py` | Optional terminal voice mode (wake word, speech in and out). Browser voice is built into `app.js` via Web Speech API. |
+| `desktop/` | Desktop control package: tool registry, safety checks, audit logger, file, app, and system tools (Windows only). |
 | `test_*.py` | Tests using `unittest`. |
 
 ## 3. Request flow: what happens when you send a message
@@ -103,6 +104,17 @@ Each provider answers in a slightly different shape. The functions `_gemini_to_o
 | `remember`, `recall_memory` | Save and read long-term facts in `memory.json`. |
 
 `memory.py` ignores facts that are already saved, comparing case-insensitively.
+
+## 6.1 Desktop control (`desktop/`)
+
+When `DESKTOP_CONTROL=on` in `.env`, KAI loads the Windows desktop control package (`desktop/`), adding tools to interact with the local desktop environment:
+
+- **`desktop/registry.py`**: Tool registry managing tools, parameter schemas, and risk classifications (`safe`, `confirm`, `blocked`).
+- **`desktop/safety.py`**: Safety policy evaluation and confirmation handling (CLI prompt `y/n`, fail-closed in Web UI and voice mode).
+- **`desktop/logger.py`**: Audit logger recording execution attempts, arguments, decisions, and output to `desktop_actions.log`.
+- **`desktop/tools.py`**: Safe tools `open_url` and `open_app` (restricted to an application alias allowlist via `os.startfile`, with terminal applications blocked).
+- **`desktop/file_tools.py`**: Workspace-scoped file tools (`create_file`, `move_file`, `list_folder`, `delete_file` using the Windows Recycle Bin, and `open_file` for allowlisted file types).
+- **`desktop/system_tools.py`**: System tools (`take_screenshot`, `run_command` with an exact-match allowlist, and clipboard access `get_clipboard`, `set_clipboard`).
 
 ## 7. Documents (PDF, Word, text Q&A)
 

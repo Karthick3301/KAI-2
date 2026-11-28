@@ -4,10 +4,14 @@ Safe desktop tools: open_url and open_app (Windows).
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import os
 import re
+import sys
+import time
 import webbrowser
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 from urllib.parse import urlsplit
 
 WINDOWS_APP_ALIASES: Dict[str, str] = {
@@ -97,6 +101,108 @@ def validate_open_app_args(args: Dict[str, Any]) -> Tuple[bool, str]:
     return True, ""
 
 
+def _grant_foreground_permission() -> None:
+    """Allow the next launched process to take foreground focus."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        VK_MENU = 0x12
+        KEYEVENTF_KEYUP = 0x0002
+        user32.keybd_event(VK_MENU, 0, 0, 0)
+        user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
+        user32.AllowSetForegroundWindow(0xFFFFFFFF)
+    except Exception:
+        pass
+
+
+def _bring_hwnd_to_front(hwnd: int) -> None:
+    """Restore and bring a window handle to the top of the z-order."""
+    try:
+        user32 = ctypes.windll.user32
+        SW_RESTORE = 9
+        user32.ShowWindow(hwnd, SW_RESTORE)
+        VK_MENU = 0x12
+        KEYEVENTF_KEYUP = 0x0002
+        user32.keybd_event(VK_MENU, 0, 0, 0)
+        user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+
+
+def _find_hwnds_for_executable(exe_name: str) -> List[int]:
+    """Find visible top-level window handles matching the given executable name."""
+    if sys.platform != "win32":
+        return []
+
+    try:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+    except Exception:
+        return []
+
+    exe_lower = exe_name.lower()
+    targets = {exe_lower}
+    if exe_lower == "calc.exe":
+        targets.update({"calculatorapp.exe", "calculator.exe"})
+    elif exe_lower == "mspaint.exe":
+        targets.update({"paint.exe"})
+
+    found: List[int] = []
+
+    def enum_cb(hwnd: int, extra: Any) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return True
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        h_proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if h_proc:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(1024)
+            if kernel32.QueryFullProcessImageNameW(h_proc, 0, buf, ctypes.byref(size)):
+                full_path = buf.value.lower()
+                for target in targets:
+                    if full_path.endswith("\\" + target) or full_path.endswith("/" + target) or full_path == target:
+                        found.append(hwnd)
+                        break
+            kernel32.CloseHandle(h_proc)
+        return True
+
+    try:
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+    except Exception:
+        pass
+
+    return found
+
+
+def _bring_app_to_front(target_executable: str, max_retries: int = 3, delay: float = 0.05) -> bool:
+    """Locate and bring the application window to the foreground."""
+    if sys.platform != "win32":
+        return False
+    # If os.startfile is mocked (e.g. in unit tests), don't poll/sleep
+    if hasattr(os.startfile, "assert_called_with") or hasattr(os.startfile, "mock"):
+        return True
+    try:
+        for _ in range(max_retries):
+            hwnds = _find_hwnds_for_executable(target_executable)
+            if hwnds:
+                for hwnd in hwnds:
+                    _bring_hwnd_to_front(hwnd)
+                return True
+            time.sleep(delay)
+    except Exception:
+        pass
+    return False
+
+
 def open_app(app_name: str) -> str:
     """Launch a Windows application by name or common alias."""
     valid, err = validate_open_app_args({"app_name": app_name})
@@ -108,7 +214,9 @@ def open_app(app_name: str) -> str:
     target_executable = WINDOWS_APP_ALIASES[normalized_key]
 
     try:
+        _grant_foreground_permission()
         os.startfile(target_executable)
+        _bring_app_to_front(target_executable)
         return f"Opened {cleaned}"
     except FileNotFoundError:
         return f"Error: Application '{cleaned}' not found."

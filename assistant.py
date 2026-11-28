@@ -90,7 +90,7 @@ class Assistant:
             if getattr(self.app_config, "desktop_control", False):
                 tool_desc += (
                     "You also have desktop control tools: open_url, open_app, create_file, move_file, "
-                    "list_folder, delete_file, take_screenshot, run_command, get_clipboard, set_clipboard. "
+                    "list_folder, delete_file, open_file, take_screenshot, run_command, get_clipboard, set_clipboard. "
                     "open_app can open allowed applications (notepad, calc, paint, explorer, chrome, edge). "
                     "run_command only executes allowlisted commands (ipconfig, python --version, dir). "
                     "You cannot set reminders or alarms, use a calendar, send emails or messages, or "

@@ -523,11 +523,19 @@
   const dropZone = $("dropZone");
   const fileInput = $("fileInput");
 
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
+      reader.onerror = () => reject(reader.error || new Error("Failed to read file"));
+      reader.readAsDataURL(file);
+    });
+  }
+
   async function uploadFiles(files) {
     for (const file of files) {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const b64 = String(reader.result || "").split(",")[1] || "";
+      try {
+        const b64 = await readFileAsBase64(file);
         const res = await fetch("/api/upload", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -540,8 +548,9 @@
         } else {
           appendMessage("SYSTEM", `Failed to load ${file.name}`);
         }
-      };
-      reader.readAsDataURL(file);
+      } catch (e) {
+        appendMessage("SYSTEM", `Failed to load ${file.name}`);
+      }
     }
   }
 
