@@ -1,4 +1,4 @@
-/* KAI Mark LVII Tactical HUD Logic — Offline Vanilla JS */
+/* KAI v1 Tactical HUD Logic — Offline Vanilla JS */
 (function () {
   "use strict";
 
@@ -62,7 +62,7 @@
   if ($("menuFullscreenBtn")) $("menuFullscreenBtn").onclick = () => { closeAllMenus(); toggleFullscreen(); };
 
   /* ---------- Audio Chime (Web Audio API) ---------- */
-  function playJarvisChime() {
+  function playKaiChime() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
@@ -1251,7 +1251,7 @@
               fullReply = ev.reply || "";
               renderMessageBody(replyBody, fullReply);
             }
-            playJarvisChime();
+            playKaiChime();
           } else if (ev.type === "error") {
             fullReply += `\n[Error: ${ev.text}]`;
             renderMessageBody(replyBody, fullReply);
@@ -1308,7 +1308,7 @@
         }
       }
       if (chime) {
-        playJarvisChime();
+        playKaiChime();
         loadTasks();
       }
       initialNotificationsLoaded = true;
