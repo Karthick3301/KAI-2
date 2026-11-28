@@ -435,12 +435,28 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1;
+  min-width: 0;
 }
 
 .activity-time {
   color: var(--text-dim);
   font-size: 9px;
   flex-shrink: 0;
+}
+
+.activity-status {
+  font-size: 9px;
+  text-transform: lowercase;
+  flex-shrink: 0;
+}
+
+.activity-status.ok {
+  color: var(--accent-cyan);
+}
+
+.activity-status.failed {
+  color: var(--accent-red, #ff6b6b);
 }
 
 .gauge-wrap {

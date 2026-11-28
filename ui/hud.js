@@ -371,36 +371,43 @@
   pollSystem();
 
   /* ---------- Communications Log & Recent Activity ---------- */
-  const recentActivities = [];
-
-  function formatActivityLabel(raw) {
-    const m = String(raw || "").match(/^Using tool (\w+)\(/);
-    if (m) return `Tool: ${m[1]}`;
-    return String(raw || "").trim();
-  }
-
-  function addRecentActivity(label, timeStr) {
+  function renderRecentActivity(items) {
     const listEl = $("recentActivityList");
     if (!listEl) return;
-    const clean = formatActivityLabel(label);
-    if (!clean) return;
-    recentActivities.unshift({ label: clean, time: timeStr || formatTime() });
-    if (recentActivities.length > 5) recentActivities.length = 5;
-
     listEl.innerHTML = "";
-    recentActivities.forEach((item) => {
+    if (!Array.isArray(items) || items.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "tasks-empty";
+      empty.textContent = "No recent activity";
+      listEl.appendChild(empty);
+      return;
+    }
+    items.forEach((item) => {
       const row = document.createElement("div");
       row.className = "activity-row";
-      const lbl = document.createElement("span");
-      lbl.className = "activity-label";
-      lbl.textContent = item.label;
-      lbl.title = item.label;
       const tm = document.createElement("span");
       tm.className = "activity-time";
-      tm.textContent = item.time;
-      row.append(lbl, tm);
+      tm.textContent = item.time || "";
+      const lbl = document.createElement("span");
+      lbl.className = "activity-label";
+      lbl.textContent = item.label || "";
+      lbl.title = item.label || "";
+      const st = document.createElement("span");
+      const statusText = item.status === "failed" ? "failed" : "ok";
+      st.className = `activity-status ${statusText}`;
+      st.textContent = statusText;
+      row.append(tm, lbl, st);
       listEl.appendChild(row);
     });
+  }
+
+  async function loadActivity() {
+    try {
+      const res = await fetch("/api/activity", { cache: "no-store" });
+      if (!res.ok) return;
+      const items = await res.json();
+      renderRecentActivity(items);
+    } catch (e) {}
   }
 
   function formatTime() {
@@ -1242,7 +1249,7 @@
           } else if (ev.type === "event") {
             if ($("orbLabel")) $("orbLabel").textContent = ev.text.toUpperCase();
             if (/^Using tool /i.test(ev.text || "")) {
-              addRecentActivity(ev.text);
+              loadActivity();
             }
           } else if (ev.type === "confirm") {
             appendApprovalCard(ev);
@@ -1273,6 +1280,7 @@
       if ($("sendBtn")) $("sendBtn").disabled = false;
       if (cmdInput) cmdInput.focus();
       loadTasks();
+      loadActivity();
     }
   }
 
@@ -1297,11 +1305,9 @@
           if (initialNotificationsLoaded || n.status === "missed") {
             if (n.status === "fired") {
               appendMessage("KAI", `🔔 [REMINDER] ${n.message}`);
-              addRecentActivity(`Reminder: ${n.message}`);
               chime = true;
             } else if (n.status === "missed") {
               appendMessage("SYSTEM", `⚠️ ${n.text}`);
-              addRecentActivity(`Missed: ${n.text}`);
               chime = true;
             }
           }
@@ -1311,9 +1317,11 @@
         playKaiChime();
         loadTasks();
       }
+      loadActivity();
       initialNotificationsLoaded = true;
     } catch (e) {}
   }
   setInterval(pollNotifications, 2500);
   pollNotifications();
+  loadActivity();
 })();
