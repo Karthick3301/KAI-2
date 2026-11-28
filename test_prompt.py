@@ -157,5 +157,52 @@ class ToneAndLanguageTests(unittest.TestCase):
         self.assertIn("accurately distinguish between what you said", prompt)
 
 
+class PersonDisambiguationPromptTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_env = dict(os.environ)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._orig_env)
+
+    def test_person_rule_present_for_all_providers_and_persona_unchanged(self):
+        from history import ollama_messages
+
+        cases = [
+            {"MODEL_PROVIDER": "ollama", "OLLAMA_MODEL": "qwen2.5:7b"},
+            {"MODEL_PROVIDER": "mistral", "MISTRAL_API_KEY": "fake-key"},
+            {"MODEL_PROVIDER": "gemini", "GEMINI_API_KEY": "fake-key"},
+        ]
+        for env_vars in cases:
+            os.environ.clear()
+            os.environ.update(self._orig_env)
+            os.environ.update(env_vars)
+            os.environ["TOOLS_ENABLED"] = "true"
+            a = A.Assistant(Config())
+            persona_text = a.persona.build_system_prompt()
+            prompt = a._build_system_prompt()
+
+            self.assertIn(persona_text, prompt)
+            self.assertIn("use only what the search results say", prompt)
+            self.assertIn("more than one person with a similar name", prompt)
+            self.assertIn("never combine facts about different people", prompt)
+            self.assertIn("say you could not find it", prompt)
+
+            provider = env_vars["MODEL_PROVIDER"]
+            msgs = a.chat_history.get_api_messages(provider)
+            if provider == "gemini":
+                sys_text, _ = a._messages_to_gemini(msgs)
+                self.assertIsNotNone(sys_text)
+                self.assertIn("never combine facts about different people", sys_text)
+                self.assertIn(persona_text, sys_text)
+            elif provider == "ollama":
+                o_msgs = ollama_messages(msgs)
+                self.assertIn("never combine facts about different people", o_msgs[0]["content"])
+                self.assertIn(persona_text, o_msgs[0]["content"])
+            else:
+                self.assertIn("never combine facts about different people", msgs[0]["content"])
+                self.assertIn(persona_text, msgs[0]["content"])
+
+
 if __name__ == "__main__":
     unittest.main()

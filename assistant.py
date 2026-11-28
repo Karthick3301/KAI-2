@@ -182,7 +182,11 @@ class Assistant:
                 "Web search rules: for questions about a person, event, or recent fact, call "
                 "web_search immediately without asking permission. If a name is ambiguous, choose "
                 "the best-known match for the user's context (Tamil Nadu, India) or ask which one "
-                "they mean. Prefer the newest information and do not mix outdated and current "
+                "they mean. When answering about a real person, use only what the search results "
+                "say. If the results describe more than one person with a similar name, say so "
+                "clearly and ask which one the user means—never combine facts about different "
+                "people into one person. If the results do not contain the answer, say you could "
+                "not find it. Prefer the newest information and do not mix outdated and current "
                 "descriptions. End answers that use web_search with source links taken only from "
                 "the search results."
             )
