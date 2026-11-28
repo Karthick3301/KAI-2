@@ -200,7 +200,8 @@ def _format_tool_activity_label(tool_name: str, arguments: Optional[Dict[str, An
     args = arguments if isinstance(arguments, dict) else {}
     name = str(tool_name or "").strip()
     if name == "web_search":
-        q = str(args.get("query") or "").strip()
+        from search_query import clean_search_query
+        q = clean_search_query(str(args.get("query") or "").strip())
         return _truncate_activity_label(f"Web search: {q}" if q else "Web search")
     if name == "web_fetch":
         url = str(args.get("url") or "").strip()

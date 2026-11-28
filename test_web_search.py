@@ -4,6 +4,37 @@ import unittest
 from unittest import mock
 
 import tools
+from search_query import clean_search_query
+
+
+class CleanSearchQueryTests(unittest.TestCase):
+    def test_examples_from_spec(self):
+        cases = [
+            ("hi do you actor vijay", "actor vijay"),
+            ("can you tell me about the Chennai metro timings?", "Chennai metro timings"),
+            ("hey kai who is the CM of Tamil Nadu", "CM of Tamil Nadu"),
+            ("weather", "weather"),
+            ("hi", "hi"),
+        ]
+        for raw, expected in cases:
+            self.assertEqual(clean_search_query(raw), expected, raw)
+
+    def test_preserves_names_numbers_non_english_and_empty(self):
+        self.assertEqual(clean_search_query("please tell me about iPhone 16 Pro 2025?"), "iPhone 16 Pro 2025")
+        self.assertEqual(clean_search_query("தமிழ்நாடு செய்திகள்"), "தமிழ்நாடு செய்திகள்")
+        self.assertEqual(clean_search_query("   "), "")
+        self.assertEqual(clean_search_query(""), "")
+
+    def test_web_search_cleans_query_before_backend(self):
+        seen = []
+        with mock.patch.object(tools, "_search_backend", side_effect=lambda q, n: seen.append(q) or []):
+            tools.web_search("hi do you actor vijay")
+        self.assertEqual(seen, ["actor vijay"])
+
+    def test_tool_description_requests_short_keyword_queries(self):
+        tool = tools.get_tool("web_search")
+        self.assertIn("2 to 6 words", tool.description)
+        self.assertIn("not a full sentence", tool.description)
 
 
 def fake_results(n, **extra):
@@ -15,8 +46,22 @@ class WebSearchTests(unittest.TestCase):
         with mock.patch.object(tools, "_search_backend", return_value=fake_results(2)):
             out = tools.web_search("hello")
         self.assertIn("untrusted content", out)
-        self.assertIn("1. T0", out)
-        self.assertIn("https://e.com/1", out)
+        self.assertIn("[1] T0 - e.com:", out)
+        self.assertIn("[2] T1 - e.com:", out)
+
+    def test_structured_results_and_pop_sources(self):
+        with mock.patch.object(tools, "_search_backend", return_value=fake_results(7)):
+            data = tools.web_search_structured("actor vijay", max_results=7)
+        self.assertEqual(len(data["results"]), 5)
+        self.assertEqual(data["results"][0]["title"], "T0")
+        self.assertEqual(data["results"][0]["url"], "https://e.com/0")
+        self.assertIn("[1] T0 - e.com:", data["text"])
+
+        with mock.patch.object(tools, "_search_backend", return_value=fake_results(2)):
+            tools.web_search("actor vijay")
+        sources = tools.pop_last_search_sources()
+        self.assertEqual(len(sources), 2)
+        self.assertEqual(tools.pop_last_search_sources(), [])
 
     def test_count_is_clamped(self):
         calls = []
@@ -31,7 +76,7 @@ class WebSearchTests(unittest.TestCase):
         with mock.patch.object(tools, "_search_backend", side_effect=backend):
             tools.web_search("x", 1)
         self.assertEqual(calls[-1], 3)
-        self.assertNotIn("9. ", out)
+        self.assertNotIn("[9] ", out)
 
     def test_snippet_truncated(self):
         r = [{"title": "T", "href": "https://e.com", "body": "w" * 1000}]
