@@ -17,7 +17,13 @@ import requests
 
 from config import Config, ModelConfig, AppConfig, Persona
 from memory import LongTermMemory
-from tools import DESKTOP_TOOL_NAMES, configure_tools, execute_tool, get_openai_tools
+from tools import (
+    DESKTOP_TOOL_NAMES,
+    configure_tools,
+    execute_tool,
+    get_openai_tools,
+    pop_last_search_sources,
+)
 
 # Reusable parts (also re-exported for backward compat).
 from retry import (
@@ -39,7 +45,7 @@ from history import (
     repair_history_body,
     sanitize_gemini_contents,
 )
-from links import LinkFlattener, PlainTextFilter, _MD_LINK_RE, _plain_link, flatten_markdown_links
+from links import LinkFlattener, PlainTextFilter, _MD_LINK_RE, _plain_link, flatten_markdown_links, sanitize_reply_links
 
 # Tools that change things. After web content is in the conversation, the user must approve them.
 SENSITIVE_AFTER_WEB = {"write_file", "remember"}
@@ -114,6 +120,7 @@ class Assistant:
         self.desktop_confirm: Optional[Callable[[str], bool]] = None
         self.on_tool_activity: Optional[Callable[[str, Dict[str, Any], str], None]] = None
         self._transient_context: Optional[str] = None
+        self._last_turn_sources: List[Dict[str, str]] = []
         self._ensure_system_message()
 
     def _notify_tool_activity(self, name: str, arguments: Dict[str, Any], result: str) -> None:
@@ -187,8 +194,10 @@ class Assistant:
                 "clearly and ask which one the user means—never combine facts about different "
                 "people into one person. If the results do not contain the answer, say you could "
                 "not find it. Prefer the newest information and do not mix outdated and current "
-                "descriptions. End answers that use web_search with source links taken only from "
-                "the search results."
+                "descriptions. Do not write URLs or markdown links yourself—refer to results by "
+                "number (such as [1], [2]) only if needed; verified source links are shown "
+                "separately. If web_search fails or returns no results, say so plainly instead of "
+                "inventing sources."
             )
             parts.append(
                 "Never make up web links. Only share a link that the user gave you, that appeared in "
@@ -908,6 +917,18 @@ class Assistant:
                 return candidate
         return text
 
+    def _collect_search_sources(self) -> None:
+        """Append any structured sources from the latest web_search call, deduplicated and capped at 5."""
+        seen = {s["url"] for s in self._last_turn_sources if s.get("url")}
+        for item in pop_last_search_sources():
+            url = str(item.get("url") or "").strip()
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            self._last_turn_sources.append(item)
+            if len(self._last_turn_sources) >= 5:
+                break
+
     def _run_auto_search(
         self,
         user_message: str,
@@ -923,6 +944,7 @@ class Assistant:
         if on_event:
             on_event(f"Using tool web_search({json.dumps(arguments, ensure_ascii=False)})")
         result = execute_tool("web_search", arguments, confirm_handler=None)
+        self._collect_search_sources()
         self._notify_tool_activity("web_search", arguments, result)
         call_id = f"call_{uuid.uuid4().hex[:12]}"
         self.chat_history.add_message(
@@ -963,7 +985,7 @@ class Assistant:
         return (
             "[Web search grounding] Answer ONLY using the web_search tool results. "
             "Prefer the newest information and do not mix outdated and current descriptions. "
-            "End your answer with source URLs taken only from the web_search tool results."
+            "Do not write URLs or markdown links yourself; refer to results by number (such as [1], [2]) only if needed."
         )
 
     def _chat_inner(
@@ -973,9 +995,11 @@ class Assistant:
         on_event: Optional[EventCallback],
         is_cancelled: Optional[Callable[[], bool]] = None,
     ) -> str:
+        self._last_turn_sources = []
         self.chat_history.add_message(Message(role="user", content=user_message))
         self._ensure_system_message()
         search_note = self._run_auto_search(user_message, on_event)
+        search_used = search_note is not None
         turn_context = "\n\n".join(
             part for part in (self._transient_context, search_note) if part
         ) or None
@@ -1080,6 +1104,9 @@ class Assistant:
                         )
                     else:
                         result = execute_tool(name, arguments, confirm_handler=desktop_handler)
+                    if name == "web_search":
+                        search_used = True
+                        self._collect_search_sources()
                     self._notify_tool_activity(name, arguments, result)
                     self.chat_history.add_message(Message(
                         role="tool",
@@ -1091,6 +1118,10 @@ class Assistant:
                 continue
 
             final_text = content or "No response"
+            if search_used:
+                final_text = sanitize_reply_links(
+                    final_text, [s["url"] for s in self._last_turn_sources]
+                )
             if on_token and not use_stream:
                 on_token(final_text)
             self.chat_history.add_message(Message(role="assistant", content=final_text))

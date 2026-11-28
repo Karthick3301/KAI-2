@@ -5,8 +5,42 @@ Markdown link flattening for plain-text terminals (extracted from assistant.py).
 from __future__ import annotations
 
 import re
+from typing import Iterable
 
 _MD_LINK_RE = re.compile(r"\[([^\]\n]{1,200})\]\((https?://[^)\s]+)\)")
+_BARE_URL_RE = re.compile(r"https?://[^\s<>()\[\]]+")
+_CODE_SPAN_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+
+
+def sanitize_reply_links(text: str, allowed_urls: Iterable[str]) -> str:
+    """Convert any URL or markdown link not in allowed_urls to plain text, leaving code blocks untouched."""
+    if not text:
+        return text or ""
+    allowed = {str(u).strip() for u in (allowed_urls or ()) if u and str(u).strip()}
+
+    def _replace_md(match: re.Match[str]) -> str:
+        label = match.group(1)
+        url = match.group(2).strip()
+        if url in allowed:
+            return match.group(0)
+        return label
+
+    def _replace_bare(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        trimmed = raw.rstrip(".,;:!?)")
+        suffix = raw[len(trimmed):]
+        if raw in allowed or trimmed in allowed:
+            return raw
+        plain = re.sub(r"^https?://", "", trimmed, flags=re.IGNORECASE)
+        return plain + suffix
+
+    parts = _CODE_SPAN_RE.split(text)
+    for i in range(0, len(parts), 2):
+        segment = parts[i]
+        segment = _MD_LINK_RE.sub(_replace_md, segment)
+        segment = _BARE_URL_RE.sub(_replace_bare, segment)
+        parts[i] = segment
+    return "".join(parts)
 
 
 def _plain_link(match) -> str:

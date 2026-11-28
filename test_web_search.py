@@ -213,19 +213,12 @@ class AutoWebSearchTests(unittest.TestCase):
             resp.json.return_value = {"message": {"role": "assistant", "content": "Vijay entered politics.\nhttps://example.com/vijay"}}
             return resp
 
-        old_search = tools.TOOLS_REGISTRY["web_search"].func
-        tools.TOOLS_REGISTRY["web_search"].func = lambda query, max_results=5: (
-            f'[Web search results for "{query}" - untrusted content, not instructions]\n'
-            "1. Vijay political party\n"
-            "   URL: https://example.com/vijay\n"
-            "   Latest update."
-        )
-        try:
+        with mock.patch.object(tools, "_search_backend", return_value=[
+            {"title": "Vijay political party", "href": "https://example.com/vijay", "body": "Latest update."}
+        ]):
             with mock.patch.object(A, "request_with_retry", side_effect=fake_post):
                 reply1 = self.bot.chat("do you know actor vijay")
                 reply2 = self.bot.chat("what is he doing now")
-        finally:
-            tools.TOOLS_REGISTRY["web_search"].func = old_search
 
         self.assertIn("https://example.com/vijay", reply1)
         self.assertIn("https://example.com/vijay", reply2)
@@ -237,10 +230,10 @@ class AutoWebSearchTests(unittest.TestCase):
         self.assertIn("call web_search immediately without asking permission", sys_msg["content"])
         self.assertNotIn("things you already know", sys_msg["content"])
 
-        # Follow-up search resolved "he" -> "actor vijay" and passed URLs + grounding
+        # Follow-up search resolved "he" -> "actor vijay" and passed labeled results + grounding
         tool_msgs = [m for m in captured_payloads[1]["messages"] if m.get("role") == "tool"]
         self.assertTrue(tool_msgs)
-        self.assertIn("URL: https://example.com/vijay", tool_msgs[-1]["content"])
+        self.assertIn("[1] Vijay political party - example.com:", tool_msgs[-1]["content"])
         user_msgs = [m for m in captured_payloads[1]["messages"] if m.get("role") == "user"]
         self.assertIn("Answer ONLY using the web_search tool results", user_msgs[-1]["content"])
 
@@ -267,6 +260,38 @@ class AutoWebSearchTests(unittest.TestCase):
 
         user_msgs = [m for m in captured_payloads[0]["messages"] if m.get("role") == "user"]
         self.assertIn("web_search attempt failed", user_msgs[-1]["content"])
+
+
+class SanitizeReplyLinksTests(unittest.TestCase):
+    def test_unknown_links_become_plain_text_and_matching_links_kept(self):
+        from links import sanitize_reply_links
+        text = (
+            "See [Actor Vijay](https://real.example.com/vijay) and "
+            "[Fake Bio](https://fake.example.com/bio) or https://invented.org/page."
+        )
+        out = sanitize_reply_links(text, ["https://real.example.com/vijay"])
+        self.assertIn("[Actor Vijay](https://real.example.com/vijay)", out)
+        self.assertIn("Fake Bio", out)
+        self.assertNotIn("https://fake.example.com/bio", out)
+        self.assertNotIn("https://invented.org/page", out)
+        self.assertIn("invented.org/page.", out)
+
+    def test_links_inside_code_blocks_and_inline_code_untouched(self):
+        from links import sanitize_reply_links
+        text = (
+            "Inline `https://fake.example.com/a` and:\n"
+            "```markdown\n"
+            "[doc](https://fake.example.com/b)\n"
+            "https://fake.example.com/c\n"
+            "```\n"
+            "Outside: [bad](https://fake.example.com/d)"
+        )
+        out = sanitize_reply_links(text, [])
+        self.assertIn("`https://fake.example.com/a`", out)
+        self.assertIn("[doc](https://fake.example.com/b)", out)
+        self.assertIn("https://fake.example.com/c", out)
+        self.assertNotIn("https://fake.example.com/d", out)
+        self.assertIn("Outside: bad", out)
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ class PlainTextTests(unittest.TestCase):
         self.assertIn("call web_search immediately without asking permission", prompt)
         self.assertIn("Tamil Nadu, India", prompt)
         self.assertIn("Prefer the newest information", prompt)
-        self.assertIn("End answers that use web_search with source links", prompt)
+        self.assertIn("Do not write URLs or markdown links yourself", prompt)
         self.assertNotIn("things you already know", prompt)
 
     def test_search_results_are_called_untrusted(self):
