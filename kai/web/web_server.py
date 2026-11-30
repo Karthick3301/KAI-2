@@ -648,6 +648,7 @@ class Handler(BaseHTTPRequestHandler):
             "model": a.model_config.name,
             "provider": a.model_config.provider,
             "chat_id": self.state.chat_id,
+            "busy": bool(self.state.busy.locked()),
             "docs": self.state.documents().summary(self.state.documents().load()),
             "tools": bool(a.tools_enabled),
             "desktop_control": bool(getattr(getattr(a, "app_config", None), "desktop_control", False)),

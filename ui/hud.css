@@ -373,6 +373,16 @@ html, body {
   color: var(--accent-cyan);
 }
 
+button.topbar-btn {
+  cursor: pointer;
+}
+
+button.topbar-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 /* ---------- Left Column (4 Stacked Cards) ---------- */
 .hud-left-col {
   grid-area: left;

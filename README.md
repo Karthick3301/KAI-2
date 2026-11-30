@@ -125,7 +125,7 @@ python main.py --web --ui hud
 python main.py --window --ui hud
 ```
 
-You can also toggle between the Classic UI and HUD UI at any time using the one-click switcher button in the top navigation bar of either interface, or by navigating directly to `http://127.0.0.1:8000/hud`.
+You can also toggle between the Classic UI and HUD UI at any time using the one-click switcher button in the top navigation bar of either interface, or by navigating directly to `http://127.0.0.1:8000/hud`. Both UIs share the same active chat session on the server, so starting or switching a chat in one updates the active chat for the other (refresh or take an action in the other tab to sync).
 
 ### Terminal (CLI) mode
 
