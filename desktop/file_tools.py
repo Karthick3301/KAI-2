@@ -14,8 +14,9 @@ import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from desktop.registry import DesktopRegistry, RiskLevel, register_tool, registry as default_registry
+from kai.paths import WORKSPACE_DIR
 
-WORKSPACE_ROOT = Path("workspace").resolve()
+WORKSPACE_ROOT = WORKSPACE_DIR.resolve()
 
 
 def set_allowed_folder(folder: Union[str, Path]) -> None:

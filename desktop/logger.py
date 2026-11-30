@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from kai.paths import DESKTOP_LOG_FILE
+
 
 @dataclass
 class DesktopLogEntry:
@@ -34,7 +36,7 @@ class DesktopLogEntry:
 class DesktopLogger:
     """Logger tracking tool execution attempts, approvals, blocks, and outcomes."""
 
-    def __init__(self, log_file: Optional[Union[str, Path]] = "desktop_actions.log") -> None:
+    def __init__(self, log_file: Optional[Union[str, Path]] = DESKTOP_LOG_FILE) -> None:
         self.log_file = Path(log_file) if log_file else None
         self._history: List[DesktopLogEntry] = []
 

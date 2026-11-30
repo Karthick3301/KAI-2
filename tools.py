@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 
+from kai.paths import WORKSPACE_DIR
 from memory import LongTermMemory
 from reminders import (
     ReminderStore,
@@ -31,7 +32,7 @@ from reminders import (
     parse_reminder_time,
 )
 
-WORKSPACE_ROOT = Path("workspace").resolve()
+WORKSPACE_ROOT = WORKSPACE_DIR.resolve()
 WEB_FETCH_MAX_CHARS = 8000
 MEMORY: Optional[LongTermMemory] = None
 REMINDER_STORE: Optional[ReminderStore] = None

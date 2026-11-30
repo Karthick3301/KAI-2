@@ -12,7 +12,16 @@ from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 
-BASE_DIR = Path(__file__).resolve().parent
+from kai.paths import (
+    CHAT_HISTORY_FILE,
+    MEMORY_FILE,
+    PERSONA_FILE,
+    ROOT,
+    WORKSPACE_DIR,
+    migrate_from_env,
+)
+
+BASE_DIR = ROOT
 load_dotenv(BASE_DIR / ".env")
 
 
@@ -134,10 +143,10 @@ class Persona:
 
 @dataclass
 class AppConfig:
-    chat_history_file: str = "chat_history.jsonl"
-    memory_file: str = "memory.json"
-    persona_file: str = "persona.json"
-    workspace_dir: str = "workspace"
+    chat_history_file: str = str(CHAT_HISTORY_FILE)
+    memory_file: str = str(MEMORY_FILE)
+    persona_file: str = str(PERSONA_FILE)
+    workspace_dir: str = str(WORKSPACE_DIR)
     max_history_length: int = 100
     max_history_tokens: int = 12000
     debug_mode: bool = False
@@ -193,10 +202,10 @@ class Config:
             ).rstrip("/"),
         )
         self.app_config = AppConfig(
-            chat_history_file=env_path("CHAT_HISTORY_FILE", "chat_history.jsonl"),
-            memory_file=env_path("MEMORY_FILE", "memory.json"),
-            persona_file=env_path("PERSONA_FILE", "persona.json"),
-            workspace_dir=env_path("WORKSPACE_DIR", "workspace"),
+            chat_history_file=env_path("CHAT_HISTORY_FILE", str(CHAT_HISTORY_FILE)),
+            memory_file=env_path("MEMORY_FILE", str(MEMORY_FILE)),
+            persona_file=env_path("PERSONA_FILE", str(PERSONA_FILE)),
+            workspace_dir=env_path("WORKSPACE_DIR", str(WORKSPACE_DIR)),
             max_history_length=env_int("MAX_HISTORY_LENGTH", 100),
             max_history_tokens=env_int("MAX_HISTORY_TOKENS", 12000),
             debug_mode=env_bool("DEBUG_MODE", False),
@@ -228,6 +237,7 @@ class Config:
             self.app_config.whisper_model = "base"
         if self.app_config.tts_engine not in ("piper", "edge", "legacy"):
             self.app_config.tts_engine = "piper"
+        migrate_from_env()
         self.persona = self._load_persona()
         Path(self.app_config.workspace_dir).mkdir(parents=True, exist_ok=True)
 

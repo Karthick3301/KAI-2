@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
+from kai.paths import MODELS_DIR
 from voice.audio import _import_sounddevice, parse_device_setting
 from voice.interfaces import AudioPlayer, TTSEngine
 
@@ -115,7 +116,7 @@ class PiperTTS(TTSEngine):
     def __init__(
         self,
         voice: str = "",
-        models_dir: str | Path = "models",
+        models_dir: str | Path = MODELS_DIR,
     ) -> None:
         self.voice_name = (voice or DEFAULT_PIPER_VOICE).strip()
         self.models_dir = Path(models_dir) / "piper"

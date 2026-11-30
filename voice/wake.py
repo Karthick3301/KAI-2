@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
+from kai.paths import MODELS_DIR
 from voice.interfaces import STTEngine, WakeWordDetector
 from voice.legacy import contains_wake_word
 
@@ -35,7 +36,7 @@ class OpenWakeWordDetector(WakeWordDetector):
         self,
         model_name: str = "hey_jarvis",
         sensitivity: float = 0.5,
-        models_dir: str | Path = "models",
+        models_dir: str | Path = MODELS_DIR,
     ) -> None:
         self.model_name = (model_name or "hey_jarvis").strip() or "hey_jarvis"
         self.sensitivity = max(0.0, min(1.0, float(sensitivity)))

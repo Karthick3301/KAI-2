@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
+from kai.paths import MODELS_DIR
 from voice.interfaces import STTEngine
 
 _WHISPER_MODEL_SIZES = {
@@ -34,7 +35,7 @@ class FasterWhisperSTT(STTEngine):
         self,
         model_size: str = "base",
         language: str = "en",
-        models_dir: str | Path = "models",
+        models_dir: str | Path = MODELS_DIR,
     ) -> None:
         size = (model_size or "base").strip().lower()
         self.model_size = size if size in _WHISPER_MODEL_SIZES else "base"

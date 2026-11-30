@@ -17,7 +17,9 @@ from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
-DEFAULT_WORKSPACE_DIR = "workspace"
+from kai.paths import WORKSPACE_DIR
+
+DEFAULT_WORKSPACE_DIR = str(WORKSPACE_DIR)
 DEFAULT_DATA_FOLDER = "data"
 DEFAULT_REMINDERS_FILENAME = "reminders.json"
 

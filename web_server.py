@@ -18,7 +18,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-STATIC_DIR = Path(__file__).resolve().parent
+from kai.paths import ROOT, UI_DIR
+
+STATIC_DIR = UI_DIR
 MAX_BODY_BYTES = 64 * 1024
 MAX_UPLOAD_BODY_BYTES = 8 * 1024 * 1024  # a 5 MB file grows to about 6.7 MB as base64
 MAX_MESSAGE_CHARS = 4000
@@ -659,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._reject()
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            page = STATIC_DIR / "ui" / "index.html"
+            page = STATIC_DIR / "index.html"
             if not page.exists():
                 return self._json({"error": "index.html is missing"}, 500)
             body = page.read_bytes()
@@ -673,7 +675,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path == "/app.js":
-            page = STATIC_DIR / "ui" / "app.js"
+            page = STATIC_DIR / "app.js"
             if not page.exists():
                 return self._json({"error": "app.js is missing"}, 500)
             body = page.read_bytes()
@@ -703,7 +705,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path in ("/hud", "/hud/", "/ui/hud.html"):
-            hud_page = STATIC_DIR / "ui" / "hud.html"
+            hud_page = STATIC_DIR / "hud.html"
             if not hud_page.exists():
                 return self._json({"error": "hud.html is missing"}, 500)
             body = hud_page.read_bytes()
@@ -717,7 +719,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path in ("/hud.css", "/ui/hud.css"):
-            css_file = STATIC_DIR / "ui" / "hud.css"
+            css_file = STATIC_DIR / "hud.css"
             if not css_file.exists():
                 return self._json({"error": "hud.css is missing"}, 404)
             body = css_file.read_bytes()
@@ -730,7 +732,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path in ("/hud.js", "/ui/hud.js"):
-            js_file = STATIC_DIR / "ui" / "hud.js"
+            js_file = STATIC_DIR / "hud.js"
             if not js_file.exists():
                 return self._json({"error": "hud.js is missing"}, 404)
             body = js_file.read_bytes()
@@ -743,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path in ("/render-md.js", "/ui/render-md.js"):
-            md_file = STATIC_DIR / "ui" / "render-md.js"
+            md_file = STATIC_DIR / "render-md.js"
             if not md_file.exists():
                 return self._json({"error": "render-md.js is missing"}, 404)
             body = md_file.read_bytes()
@@ -951,7 +953,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.name != "nt":
             return self._json({"error": "Desktop shortcuts are supported on Windows only."}, 400)
         try:
-            root = Path(__file__).resolve().parent
+            root = ROOT
             py_exe = Path(sys.executable)
             pyw_exe = py_exe.with_name("pythonw.exe")
             target = str(pyw_exe if pyw_exe.exists() else py_exe)
