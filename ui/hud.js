@@ -537,6 +537,16 @@
     });
   }
 
+  function syncNewChatButton() {
+    const btn = $("newChatBtn");
+    if (!btn) return;
+    if (isBusy) {
+      btn.disabled = false;
+      return;
+    }
+    const hasHistory = Array.isArray(cachedState.history) && cachedState.history.length > 0;
+    btn.disabled = !hasHistory;
+  }
   function applyAppState(state, loadHistory, emptyHistoryMessage = null) {
     cachedState = state || {};
     const name = state.name || "KAI";
@@ -564,6 +574,7 @@
       $("desktopFlagText").textContent = dt ? "ON" : "OFF";
     }
     renderDocs(state.docs);
+    syncNewChatButton();
 
     if (loadHistory) {
       const hasHistory = Array.isArray(state.history) && state.history.length > 0;
@@ -588,6 +599,7 @@
   }
   loadState(true);
 
+  let isStartingNewChat = false;
   async function waitUntilNotBusy(timeoutMs = 5000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -603,7 +615,7 @@
     return false;
   }
 
-  async function stopActiveReplyIfBusy(confirmMessage) {
+  async function stopActiveReplyIfBusy(confirmMessage, timeoutErrorMessage) {
     if (!isBusy) return true;
     if (!window.confirm(confirmMessage)) return false;
     if (streamAbort) streamAbort.abort();
@@ -613,10 +625,55 @@
     }
     const free = await waitUntilNotBusy(5000);
     if (!free) {
-      appendMessage("SYSTEM", "Error: KAI is still busy. Could not switch chats.");
+      appendMessage("SYSTEM", timeoutErrorMessage);
       return false;
     }
     return true;
+  }
+
+  async function startNewChat() {
+    if (isStartingNewChat) return;
+    const hasHistory = Array.isArray(cachedState.history) && cachedState.history.length > 0;
+    if (!isBusy && !hasHistory) return;
+
+    if (isBusy) {
+      const ok = await stopActiveReplyIfBusy(
+        "KAI is still replying. Stop the current reply and start a new chat?",
+        "Error: KAI is still busy. Could not start a new chat."
+      );
+      if (!ok) return;
+    } else {
+      sendVoiceAction({ action: "stop" });
+      if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    isStartingNewChat = true;
+    try {
+      const res = await fetch("/api/chat/new", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        appendMessage("SYSTEM", `Error starting new chat: ${data.error || `HTTP ${res.status}`}`);
+        return;
+      }
+      applyAppState(data, true, "New chat started.");
+      setState("IDLE");
+      if (cmdInput) cmdInput.focus();
+    } catch (e) {
+      appendMessage("SYSTEM", `Error starting new chat: ${e.message}`);
+    } finally {
+      isStartingNewChat = false;
+      syncNewChatButton();
+    }
+  }
+
+  if ($("newChatBtn")) {
+    $("newChatBtn").onclick = startNewChat;
   }
 
   /* ---------- Drag-and-Drop File Upload ---------- */
@@ -938,7 +995,10 @@
       return;
     }
     if (isBusy) {
-      const ok = await stopActiveReplyIfBusy("KAI is still replying. Stop the current reply and switch chats?");
+      const ok = await stopActiveReplyIfBusy(
+        "KAI is still replying. Stop the current reply and switch chats?",
+        "Error: KAI is still busy. Could not switch chats."
+      );
       if (!ok) return;
     } else {
       sendVoiceAction({ action: "stop" });
@@ -1336,6 +1396,9 @@
     } else if (e.key === "F4") {
       e.preventDefault();
       sendVoiceAction({ action: "toggle_mute" });
+    } else if (e.ctrlKey && e.shiftKey && (e.key === "N" || e.key === "n")) {
+      e.preventDefault();
+      startNewChat();
     } else if (e.key === "Escape") {
       if ($("hudModalBackdrop") && !$("hudModalBackdrop").hidden) {
         closeModal();
@@ -1372,6 +1435,7 @@
     appendMessage("YOU", text);
 
     isBusy = true;
+    syncNewChatButton();
     setState("THINKING");
     if ($("stopBtn")) $("stopBtn").disabled = false;
     if ($("sendBtn")) $("sendBtn").disabled = true;

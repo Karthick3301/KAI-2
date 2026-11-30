@@ -377,6 +377,12 @@ button.topbar-btn {
   cursor: pointer;
 }
 
+button.topbar-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 .hud-dropdown-right {
   left: auto;
   right: 0;

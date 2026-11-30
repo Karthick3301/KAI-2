@@ -746,7 +746,7 @@ class ActivityTests(ServerCase):
         ])
 
 
-class HudChatSwitcherStep1Tests(unittest.TestCase):
+class HudChatTests(unittest.TestCase):
     def setUp(self):
         from kai.core.chat_store import ChatStore
         from kai.core.config import AppConfig, Persona
@@ -763,6 +763,7 @@ class HudChatSwitcherStep1Tests(unittest.TestCase):
                 self.chat_history = ChatHistory(
                     AppConfig(auto_save=True, chat_history_file=f"{tmp_dir}/init_unused.jsonl")
                 )
+                self.chat_history.add_message(Message(role="system", content="You are KAI."))
 
             def get_history(self):
                 return self.chat_history.messages
@@ -881,6 +882,86 @@ class HudChatSwitcherStep1Tests(unittest.TestCase):
         status, opened = self.request("POST", "/api/chat/open", {"id": chat1_id})
         self.assertEqual(status, 200)
         self.assertEqual(opened["chat_id"], chat1_id)
+
+    def test_hud_uses_same_new_chat_endpoint_and_never_calls_clear(self):
+        hud_html = (web_server.STATIC_DIR / "hud.html").read_text(encoding="utf-8")
+        hud_js = (web_server.STATIC_DIR / "hud.js").read_text(encoding="utf-8")
+        app_js = (web_server.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="newChatBtn"', hud_html)
+        self.assertIn('fetch("/api/chat/new"', hud_js)
+        self.assertIn('api("/api/chat/new"', app_js)
+        self.assertNotIn("/api/clear", hud_js)
+        self.assertIn("e.ctrlKey && e.shiftKey", hud_js)
+
+    def test_new_chat_resets_context_to_system_prompt_only(self):
+        status, _ = self.request("POST", "/api/chat", {"message": "Remember secret alpha"})
+        self.assertEqual(status, 200)
+        old_id = self.server.state.chat_id
+        self.assertTrue(any(m.content == "Remember secret alpha" for m in self.assistant.get_history()))
+
+        status, snap = self.request("POST", "/api/chat/new", {})
+        self.assertEqual(status, 200)
+        self.assertNotEqual(snap["chat_id"], old_id)
+        self.assertEqual(snap["history"], [])
+        self.assertFalse(snap["busy"])
+
+        msgs = self.assistant.get_history()
+        self.assertEqual([m.role for m in msgs], ["system"])
+        self.assertEqual(msgs[0].content, "You are KAI.")
+        # Old chat remains saved on disk
+        self.assertTrue(self.store.exists(old_id))
+
+    def test_repeated_new_chat_on_empty_chat_does_not_accumulate_files(self):
+        self.request("POST", "/api/chat", {"message": "first chat"})
+        self.request("POST", "/api/chat/new", {})
+        self.request("POST", "/api/chat/new", {})
+        self.request("POST", "/api/chat/new", {})
+        jsonl_files = list(self.store.folder.glob("*.jsonl"))
+        # Only the first chat (non-empty) has a saved file; empty active chat has none until first message
+        self.assertEqual(len(jsonl_files), 1)
+
+    def test_busy_rejects_new_chat_with_409_and_reports_busy_in_state(self):
+        self.assertTrue(self.server.state.busy.acquire(blocking=False))
+        try:
+            status, st = self.request("GET", "/api/state")
+            self.assertEqual(status, 200)
+            self.assertTrue(st["busy"])
+
+            status, err = self.request("POST", "/api/chat/new", {})
+            self.assertEqual(status, 409)
+            self.assertEqual(err.get("error"), "KAI is busy")
+        finally:
+            self.server.state.busy.release()
+
+        status, st = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertFalse(st["busy"])
+
+        status, snap = self.request("POST", "/api/chat/new", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(snap["history"], [])
+        self.assertEqual(snap["chat_title"], "New chat")
+
+    def test_snapshot_chat_title_updates_after_first_message_and_resets_on_new_chat(self):
+        _, st = self.request("GET", "/api/state")
+        self.assertEqual(st["chat_title"], "New chat")
+
+        self.request("POST", "/api/chat", {"message": "Explain quantum entanglement briefly"})
+        _, st = self.request("GET", "/api/state")
+        self.assertEqual(st["chat_title"], "Explain quantum entanglement briefly")
+
+        _, snap = self.request("POST", "/api/chat/new", {})
+        self.assertEqual(snap["chat_title"], "New chat")
+
+    def test_hud_step3_ui_elements_and_tooltip(self):
+        hud_html = (web_server.STATIC_DIR / "hud.html").read_text(encoding="utf-8")
+        hud_js = (web_server.STATIC_DIR / "hud.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="hudChatTitle"', hud_html)
+        self.assertIn('title="Clear screen only (keeps chat context)"', hud_html)
+        self.assertIn('"New chat started."', hud_js)
+        self.assertIn('setState("IDLE")', hud_js)
 
 
 if __name__ == "__main__":

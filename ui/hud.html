@@ -73,6 +73,7 @@
           <span id="liveClock" class="live-clock">00:00:00</span>
           <span id="liveDate" class="live-date">---</span>
         </div>
+        <button id="newChatBtn" type="button" class="topbar-btn" title="Start a new chat (Ctrl+Shift+N)" disabled>NEW CHAT</button>
         <div class="menu-anchor">
           <button id="chatsBtn" type="button" class="topbar-btn" title="Switch to another saved chat" aria-expanded="false" aria-controls="chatsMenu">CHATS</button>
           <div id="chatsMenu" class="hud-dropdown hud-dropdown-right hud-chats-dropdown" hidden>
@@ -228,7 +229,7 @@
           <span><span class="accent-bar"></span> COMMUNICATIONS</span>
           <div class="comms-header-right">
             <span id="hudChatTitle" class="header-tag chat-title-tag" title="New chat">New chat</span>
-            <button id="clearLogBtn" type="button" class="mini-switch-btn">CLEAR</button>
+            <button id="clearLogBtn" type="button" class="mini-switch-btn" title="Clear screen only (keeps chat context)">CLEAR</button>
           </div>
         </div>
         <div id="chatLog" class="chat-log" role="log" aria-live="polite">
