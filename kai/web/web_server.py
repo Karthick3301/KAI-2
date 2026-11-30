@@ -202,7 +202,7 @@ def _format_tool_activity_label(tool_name: str, arguments: Optional[Dict[str, An
     args = arguments if isinstance(arguments, dict) else {}
     name = str(tool_name or "").strip()
     if name == "web_search":
-        from search_query import clean_search_query
+        from kai.core.search_query import clean_search_query
         q = clean_search_query(str(args.get("query") or "").strip())
         return _truncate_activity_label(f"Web search: {q}" if q else "Web search")
     if name == "web_fetch":
@@ -270,8 +270,8 @@ class KaiState:
         if hasattr(assistant, "on_tool_activity"):
             assistant.on_tool_activity = self.record_tool_activity
 
-        from reminders import NotificationQueue, ReminderScheduler, ReminderStore, get_default_reminders_path
-        import tools
+        from kai.tools.reminders import NotificationQueue, ReminderScheduler, ReminderStore, get_default_reminders_path
+        from kai.tools import tools
         workspace_dir = getattr(getattr(assistant, "app_config", None), "workspace_dir", "workspace")
         self.reminder_store = ReminderStore(get_default_reminders_path(workspace_dir))
         tools.REMINDER_STORE = self.reminder_store
@@ -528,7 +528,7 @@ class KaiState:
 
     def documents(self):
         """The ChatDocuments for the chat that is open right now."""
-        from documents import ChatDocuments
+        from kai.tools.documents import ChatDocuments
 
         if self.store and self.chat_id:
             return ChatDocuments(self.store.folder / f"{self.chat_id}.docs.json")
@@ -877,7 +877,7 @@ class Handler(BaseHTTPRequestHandler):
             msg = data.get("message")
             if not msg:
                 return self._json({"error": "message is required"}, 400)
-            from reminders import parse_reminder_time
+            from kai.tools.reminders import parse_reminder_time
             try:
                 due = parse_reminder_time(
                     in_minutes=data.get("in_minutes"),
@@ -981,7 +981,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": str(exc)}, 500)
 
     def _docs(self, path: str, data: Dict[str, Any]) -> None:
-        from documents import ChatDocuments, DocumentError, decode_upload, extract_text, safe_name
+        from kai.tools.documents import ChatDocuments, DocumentError, decode_upload, extract_text, safe_name
 
         if not self.state.busy.acquire(blocking=False):
             return self._json({"error": "KAI is busy"}, 409)
@@ -1043,7 +1043,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(snap)
 
     def _persona(self, data: Dict[str, Any]) -> None:
-        from config import Persona
+        from kai.core.config import Persona
 
         a = self.state.assistant
         values = {}
@@ -1208,7 +1208,7 @@ class Handler(BaseHTTPRequestHandler):
                         alive = False
 
             assistant = self.state.assistant
-            from documents import build_context
+            from kai.tools.documents import build_context
 
             context = build_context(self.state.documents().load(), message)
             previous_confirm = assistant.confirm
@@ -1280,15 +1280,15 @@ def main() -> None:
     parser.add_argument("--no-tools", action="store_true")
     args = parser.parse_args()
 
-    from assistant import Assistant
-    from config import get_config
+    from kai.core.assistant import Assistant
+    from kai.core.config import get_config
 
     config = get_config()
     if args.no_tools:
         config.app_config.tools_enabled = False
     config.app_config.plain_text = False  # the web page shows bold, lists and links properly
     assistant = Assistant(config)
-    from chat_store import ChatStore
+    from kai.core.chat_store import ChatStore
 
     history_file = Path(assistant.app_config.chat_history_file)
     store = ChatStore(history_file.parent / "chats")

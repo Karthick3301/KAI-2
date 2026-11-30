@@ -8,7 +8,7 @@ with mock.patch("dotenv.load_dotenv"):
         import importlib
         C = importlib.reload(sys.modules["config"])
     else:
-        import config as C
+        import kai.core.config as C
 
 
 def make(**env):

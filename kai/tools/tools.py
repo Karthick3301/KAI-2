@@ -24,8 +24,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import requests
 
 from kai.paths import WORKSPACE_DIR
-from memory import LongTermMemory
-from reminders import (
+from kai.core.memory import LongTermMemory
+from kai.tools.reminders import (
     ReminderStore,
     get_default_reminders_path,
     next_routine_occurrence,
@@ -440,7 +440,7 @@ MAX_QUERY_CHARS = 200
 SNIPPET_CHARS = 300
 
 
-from search_query import clean_search_query
+from kai.core.search_query import clean_search_query
 
 MAX_STRUCTURED_SOURCES = 5
 _LAST_SEARCH_SOURCES = threading.local()

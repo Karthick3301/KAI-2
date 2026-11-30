@@ -21,10 +21,10 @@ from typing import Any, Dict, List, Optional
 import unittest
 from unittest import mock
 
-import assistant as A
-from config import Config
+import kai.core.assistant as A
+from kai.core.config import Config
 import desktop.tools as dt_tools
-import tools
+from kai.tools import tools
 
 
 class FakeSSEResponse:
@@ -189,7 +189,7 @@ class DesktopControlLoopTests(unittest.TestCase):
         ]
         resp_iter = iter(responses)
 
-        with mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
+        with mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
             reply = bot.chat("Please open calculator", on_token=lambda t: None)
 
         self.assertEqual(reply, "I have opened the calculator for you.")
@@ -239,7 +239,7 @@ class DesktopControlLoopTests(unittest.TestCase):
             captured_requests.append(kwargs)
             return next(resp_iter)
 
-        with mock.patch("assistant.request_with_retry", side_effect=fake_request):
+        with mock.patch("kai.core.assistant.request_with_retry", side_effect=fake_request):
             reply = bot.chat("Open notepad", on_token=lambda t: None)
 
         self.assertEqual(reply, "Notepad is now open.")
@@ -294,7 +294,7 @@ class DesktopControlLoopTests(unittest.TestCase):
             captured_requests.append(kwargs)
             return next(resp_iter)
 
-        with mock.patch("assistant.request_with_retry", side_effect=fake_request):
+        with mock.patch("kai.core.assistant.request_with_retry", side_effect=fake_request):
             reply = bot.chat("Open paint", on_token=lambda t: None)
 
         self.assertEqual(reply, "Paint is opened.")
@@ -345,7 +345,7 @@ class DesktopControlLoopTests(unittest.TestCase):
         ]
         resp_iter = iter(responses)
 
-        with mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
+        with mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
              mock.patch("desktop.system_tools._run_process") as mock_proc:
             mock_proc.return_value = mock.MagicMock(returncode=0, stdout="Python 3.13.0", stderr="")
             reply = bot.chat("Check python version", on_token=lambda t: None)
@@ -386,7 +386,7 @@ class DesktopControlLoopTests(unittest.TestCase):
         ]
         resp_iter = iter(responses)
 
-        with mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
+        with mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
              mock.patch("desktop.system_tools._run_process") as mock_proc:
             reply = bot.chat("Run ipconfig", on_token=lambda t: None)
             mock_proc.assert_not_called()
@@ -432,7 +432,7 @@ class DesktopControlLoopTests(unittest.TestCase):
             ]
             resp_iter = iter(responses)
 
-            with mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
+            with mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
                  mock.patch("builtins.input") as mock_input, \
                  mock.patch("desktop.system_tools._run_process") as mock_proc:
                 reply = bot.chat("Run ipconfig", on_token=lambda t: None)
@@ -477,7 +477,7 @@ class DesktopControlLoopTests(unittest.TestCase):
             ]
             resp_iter = iter(responses)
 
-            with mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
+            with mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
                 reply = bot.chat("Open calculator", on_token=lambda t: None)
 
             self.assertEqual(reply, "Calculator opened.")
@@ -515,7 +515,7 @@ class DesktopControlLoopTests(unittest.TestCase):
         ]
         resp_iter = iter(responses)
 
-        with mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
+        with mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
              mock.patch("builtins.input") as mock_input, \
              mock.patch("desktop.system_tools._capture_screenshot") as mock_capture:
             reply = bot.chat("Take a screenshot", on_token=lambda t: None)
@@ -579,7 +579,7 @@ class DesktopControlLoopTests(unittest.TestCase):
         resp_iter = iter(responses)
 
         with mock.patch.object(tools.TOOLS_REGISTRY["web_fetch"], "func", side_effect=lambda url, timeout=10: "Sample untrusted webpage text"), \
-             mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
+             mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
             reply = bot.chat("Read example.com and open calculator", on_token=lambda t: None)
 
         self.assertEqual(len(asked), 1)
@@ -628,7 +628,7 @@ class DesktopControlLoopTests(unittest.TestCase):
         resp_iter = iter(responses)
 
         with mock.patch.object(tools.TOOLS_REGISTRY["web_fetch"], "func", side_effect=lambda url, timeout=10: "Untrusted page content"), \
-             mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
+             mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
             reply = bot.chat("Read example.com and open calculator", on_token=lambda t: None)
 
         self.mock_startfile.assert_not_called()
@@ -680,7 +680,7 @@ class DesktopControlLoopTests(unittest.TestCase):
 
         with mock.patch.object(tools.TOOLS_REGISTRY["web_search"], "func", side_effect=lambda query, max_results=5: "Untrusted search results"), \
              mock.patch.object(main, "VOICE_MODE", True), \
-             mock.patch("assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
+             mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
              mock.patch("webbrowser.open") as mock_web_open:
             reply = bot.chat("Search python and open link", on_token=lambda t: None)
             mock_web_open.assert_not_called()

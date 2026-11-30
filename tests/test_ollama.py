@@ -29,8 +29,8 @@ class FakeOllama(BaseHTTPRequestHandler):
 
 srv = HTTPServer(("127.0.0.1", 0), FakeOllama)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-import assistant as A
-from config import Config
+import kai.core.assistant as A
+from kai.core.config import Config
 
 REAL_REQUEST = A.request_with_retry   # other test files swap this out; we need the real one
 

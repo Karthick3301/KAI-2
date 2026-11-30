@@ -3,8 +3,8 @@ import types
 import unittest
 from unittest import mock
 
-import tools
-from search_query import clean_search_query
+from kai.tools import tools
+from kai.core.search_query import clean_search_query
 
 
 class CleanSearchQueryTests(unittest.TestCase):
@@ -149,8 +149,8 @@ class WebSearchTests(unittest.TestCase):
 class AutoWebSearchTests(unittest.TestCase):
     def setUp(self):
         import os, tempfile
-        import assistant as A
-        from config import Config
+        import kai.core.assistant as A
+        from kai.core.config import Config
         self._orig_env = dict(os.environ)
         tmp = tempfile.mkdtemp()
         os.environ.update(
@@ -194,7 +194,7 @@ class AutoWebSearchTests(unittest.TestCase):
         self.assertFalse(self.bot._should_auto_search("do you know actor vijay"))
 
     def test_query_builder_resolves_pronoun_from_chat_context(self):
-        from history import Message
+        from kai.core.history import Message
         self.bot.chat_history.add_message(Message(role="user", content="do you know actor vijay"))
         self.bot.chat_history.add_message(Message(role="assistant", content="Yes, Vijay is a Tamil actor."))
         self.bot.chat_history.add_message(Message(role="user", content="what is he doing now"))
@@ -203,7 +203,7 @@ class AutoWebSearchTests(unittest.TestCase):
         self.assertNotIn(" he ", f" {query.lower()} ")
 
     def test_ollama_receives_system_prompt_and_auto_search_results_with_urls(self):
-        import assistant as A
+        import kai.core.assistant as A
         captured_payloads = []
 
         def fake_post(method, url, json=None, timeout=None, on_event=None):
@@ -238,7 +238,7 @@ class AutoWebSearchTests(unittest.TestCase):
         self.assertIn("Answer ONLY using the web_search tool results", user_msgs[-1]["content"])
 
     def test_auto_search_failure_instructs_model_to_say_so(self):
-        import assistant as A
+        import kai.core.assistant as A
         captured_payloads = []
 
         def fake_post(method, url, json=None, timeout=None, on_event=None):
@@ -264,7 +264,7 @@ class AutoWebSearchTests(unittest.TestCase):
 
 class SanitizeReplyLinksTests(unittest.TestCase):
     def test_unknown_links_become_plain_text_and_matching_links_kept(self):
-        from links import sanitize_reply_links
+        from kai.tools.links import sanitize_reply_links
         text = (
             "See [Actor Vijay](https://real.example.com/vijay) and "
             "[Fake Bio](https://fake.example.com/bio) or https://invented.org/page."
@@ -277,7 +277,7 @@ class SanitizeReplyLinksTests(unittest.TestCase):
         self.assertIn("invented.org/page.", out)
 
     def test_links_inside_code_blocks_and_inline_code_untouched(self):
-        from links import sanitize_reply_links
+        from kai.tools.links import sanitize_reply_links
         text = (
             "Inline `https://fake.example.com/a` and:\n"
             "```markdown\n"

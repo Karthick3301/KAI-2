@@ -11,7 +11,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from reminders import (
+from kai.tools.reminders import (
     NotificationQueue,
     Reminder,
     ReminderScheduler,
@@ -321,7 +321,7 @@ class SchedulerTests(unittest.TestCase):
         import io
         from contextlib import redirect_stdout
         import main
-        import tools
+        from kai.tools import tools
 
         tools.REMINDER_STORE = self.store
         tz = timezone.utc

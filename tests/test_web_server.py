@@ -7,7 +7,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-import web_server
+from kai.web import web_server
 
 
 class FakeMemory:
@@ -33,7 +33,7 @@ class FakeMemory:
 
 class FakeAssistant:
     def __init__(self):
-        from config import Persona
+        from kai.core.config import Persona
         self.persona = Persona(name="KAI", role="helper")
         self.model_config = SimpleNamespace(name="fake-model", provider="fake", ollama_base_url="http://x")
         self.config = SimpleNamespace(gemini_api_key=None, mistral_api_key=None)
@@ -528,7 +528,7 @@ class SavedChatTests(unittest.TestCase):
     def setUp(self):
         import tempfile
         from pathlib import Path
-        from chat_store import ChatStore
+        from kai.core.chat_store import ChatStore
         self.tmp = Path(tempfile.mkdtemp())
         self.old = self.tmp / "chat_history.jsonl"
         self.old.write_text(json.dumps({"role": "user", "content": "first question"}) + "\n", encoding="utf-8")
@@ -628,13 +628,13 @@ class OpenUrlTests(ServerCase):
     def test_open_url_accepts_https_and_http(self):
         from unittest.mock import patch
 
-        with patch("web_server.webbrowser.open", return_value=True) as mock_open:
+        with patch("kai.web.web_server.webbrowser.open", return_value=True) as mock_open:
             resp, raw = self.request("POST", "/api/open-url", {"url": "https://en.wikipedia.org/wiki/Dhanush"})
             self.assertEqual(resp.status, 200)
             self.assertTrue(json.loads(raw)["ok"])
             mock_open.assert_called_once_with("https://en.wikipedia.org/wiki/Dhanush", new=2)
 
-        with patch("web_server.webbrowser.open", return_value=True) as mock_open:
+        with patch("kai.web.web_server.webbrowser.open", return_value=True) as mock_open:
             resp, raw = self.request("POST", "/api/open-url", {"url": "http://localhost:8000/hud"})
             self.assertEqual(resp.status, 200)
             self.assertTrue(json.loads(raw)["ok"])
@@ -651,7 +651,7 @@ class OpenUrlTests(ServerCase):
             "   ",
             None,
         ]
-        with patch("web_server.webbrowser.open") as mock_open:
+        with patch("kai.web.web_server.webbrowser.open") as mock_open:
             for bad in bad_urls:
                 resp, _ = self.request("POST", "/api/open-url", {"url": bad})
                 self.assertEqual(resp.status, 400, f"Expected 400 for {bad!r}")

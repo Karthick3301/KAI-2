@@ -3,9 +3,9 @@ import json, os, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
-import assistant as A
-import tools
-from config import Config
+import kai.core.assistant as A
+from kai.tools import tools
+from kai.core.config import Config
 
 
 class Fake:

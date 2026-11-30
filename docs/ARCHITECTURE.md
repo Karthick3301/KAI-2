@@ -5,47 +5,51 @@ KAI is a personal AI assistant that runs on your own computer. You can use it in
 ## 1. The big picture
 
 ```
- Terminal (main.py)          Browser (index.html)
+ Terminal (main.py)          Browser (ui/index.html, ui/hud.html)
         |                           |
         |                    HTTP + streaming
         |                           |
-        |                  web_server.py  (KaiState, Handler)
+        |                  kai/web/web_server.py  (KaiState, Handler)
         |                           |
         +-----------+---------------+
                     |
-              assistant.py  (Assistant: the chat loop)
+              kai/core/assistant.py  (Assistant: the chat loop)
                     |
      +--------------+-------------------+
      |              |                   |
- Model providers   tools.py         Storage
- - Ollama (local)  (10 tools)       - chat_history.jsonl / chats/*  (chat_store.py)
- - Gemini                           - memory.json                   (memory.py)
- - Mistral                          - documents per chat            (documents.py)
-                                    - workspace/ (file tools)
+ Model providers   kai/tools/tools.py   Storage (data/ & workspace/)
+ - Ollama (local)  (tools)              - data/chat_history.jsonl / data/chats/*  (kai/core/chat_store.py)
+ - Gemini                               - data/memory.json                        (kai/core/memory.py)
+ - Mistral                              - documents per chat                      (kai/tools/documents.py)
+                                        - workspace/ (file tools & reminders)
 ```
 
-One idea runs through everything: **`assistant.py` is the only place that talks to an AI model.** The terminal and the website are two thin "front doors" on top of the same brain.
+One idea runs through everything: **`kai/core/assistant.py` is the only place that talks to an AI model.** The terminal and the website are two thin "front doors" on top of the same brain.
 
 ## 2. Files and what each one does
 
-| File | Job |
+| File / Folder | Job |
 |---|---|
-| `main.py` | Terminal app. Reads what you type, prints streamed answers, asks yes/no for sensitive actions. |
-| `web_server.py` | Website server using only Python's standard library (`ThreadingHTTPServer`). No Flask or FastAPI. |
-| `index.html` | Website UI structure and styling (dark/light themes, modal dialogs, drawers). |
-| `app.js` | Client-side frontend logic: SSE streaming, Web Speech API voice, Web Audio API HUD chime, DOM-only markdown parser with code copy, model selector, chat search & pin, and visual memory editor. |
-| `assistant.py` | The core: system prompt, the three model providers, streaming, the tool-calling loop, safety checks. Imports `history.py`, `retry.py`, `links.py`. |
-| `history.py` | `Message`, `ChatHistory`, repair/truncate, Gemini sanitizing. |
-| `retry.py` | `request_with_retry` with backoff. |
-| `links.py` | `flatten_markdown_links`, `LinkFlattener`. |
-| `tools.py` | The 10 tools the model can call, plus their schemas and the `execute_tool` dispatcher. |
-| `config.py` | Reads settings from `.env` into small config objects (provider, model name, limits, persona). |
-| `memory.py` | Long-term memory in `memory.json` (`LongTermMemory`, supports add, in-place edit, remove, clear, deduplication). |
-| `chat_store.py` | Saved chats for the website in `chats/` (`ChatStore`, supports timestamp sorting, metadata `.meta.json` for custom titles and pinned status). |
-| `documents.py` | Reads PDF, Word and text files, splits them into chunks and picks the useful ones (`ChatDocuments`). |
-| `voice.py` | Optional terminal voice mode (wake word, speech in and out). Browser voice is built into `app.js` via Web Speech API. |
+| `main.py` | Thin CLI and launcher entrypoint. |
+| `kai/paths.py` | Single source of truth for `ROOT`, `DATA_DIR`, `UI_DIR`, `WORKSPACE_DIR`, `MODELS_DIR`, and non-destructive `data/` migration. |
+| `kai/web/web_server.py` | Website server using only Python's standard library (`ThreadingHTTPServer`). No Flask or FastAPI. |
+| `kai/web/launcher.py` | Port check, server startup wait, and browser/`pywebview` window launcher. |
+| `ui/index.html`, `ui/app.js` | Classic website UI structure, styling, and client-side logic. |
+| `ui/hud.html`, `ui/hud.css`, `ui/hud.js`, `ui/render-md.js` | Tactical HUD interface and shared DOM-only markdown renderer. |
+| `kai/core/assistant.py` | The core: system prompt, the three model providers, streaming, the tool-calling loop, safety checks. |
+| `kai/core/history.py` | `Message`, `ChatHistory`, repair/truncate, Gemini sanitizing. |
+| `kai/core/retry.py` | `request_with_retry` with backoff. |
+| `kai/core/config.py` | Reads settings from `.env` into small config objects (provider, model name, limits, persona). |
+| `kai/core/memory.py` | Long-term memory in `data/memory.json` (`LongTermMemory`). |
+| `kai/core/chat_store.py` | Saved chats for the website in `data/chats/` (`ChatStore`). |
+| `kai/core/search_query.py` | Web search query normalization and structured result formatting. |
+| `kai/tools/tools.py` | Tools the model can call, plus their schemas and the `execute_tool` dispatcher. |
+| `kai/tools/documents.py` | Reads PDF, Word and text files, splits them into chunks and picks the useful ones (`ChatDocuments`). |
+| `kai/tools/links.py` | `flatten_markdown_links`, `LinkFlattener`, `sanitize_reply_links`. |
+| `kai/tools/reminders.py` | Background scheduler, time parser, and `workspace/data/reminders.json` persistence. |
+| `voice/` | Optional voice mode (`pipeline.py`, `stt.py`, `tts.py`, `wake.py`, `audio.py`, `legacy.py`). Browser voice is built into `ui/app.js` via Web Speech API. |
 | `desktop/` | Desktop control package: tool registry, safety checks, audit logger, file, app, and system tools (Windows only). |
-| `test_*.py` | Tests using `unittest`. |
+| `tests/` | Automated Python (`test_*.py`) and JS (`test_render_md.js`) tests. |
 
 ## 3. Request flow: what happens when you send a message
 

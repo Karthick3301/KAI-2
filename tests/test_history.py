@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from config import AppConfig
-from assistant import (
+from kai.core.config import AppConfig
+from kai.core.assistant import (
     ChatHistory,
     Message,
     drop_oldest_turn,
@@ -136,8 +136,8 @@ class SwitchChatTests(unittest.TestCase):
     def test_switch_chat_does_not_touch_file_mtime(self) -> None:
         import json
         import os
-        from config import Config
-        from assistant import Assistant, Message
+        from kai.core.config import Config
+        from kai.core.assistant import Assistant, Message
 
         with tempfile.TemporaryDirectory() as tmpdir:
             file_path = Path(tmpdir) / "chat.jsonl"

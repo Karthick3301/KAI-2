@@ -7,8 +7,8 @@ BASE = dict(MODEL_PROVIDER="gemini", GEMINI_API_KEY="fake", AUTO_SAVE="false",
     MEMORY_FILE=f"{tmp}/m.json", PERSONA_FILE=f"{tmp}/p.json")
 os.environ.update(BASE)
 os.environ.pop("PLAIN_TEXT", None)
-import assistant as A
-from config import Config
+import kai.core.assistant as A
+from kai.core.config import Config
 
 
 class PlainTextTests(unittest.TestCase):
@@ -166,7 +166,7 @@ class PersonDisambiguationPromptTests(unittest.TestCase):
         os.environ.update(self._orig_env)
 
     def test_person_rule_present_for_all_providers_and_persona_unchanged(self):
-        from history import ollama_messages
+        from kai.core.history import ollama_messages
 
         cases = [
             {"MODEL_PROVIDER": "ollama", "OLLAMA_MODEL": "qwen2.5:7b"},

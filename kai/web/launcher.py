@@ -137,10 +137,10 @@ def create_server(
     history_file: Optional[str] = None,
 ) -> ThreadingHTTPServer:
     """Instantiate KAI's ThreadingHTTPServer with its standard configuration."""
-    from assistant import Assistant
-    from chat_store import ChatStore
-    from config import get_config
-    from web_server import make_server
+    from kai.core.assistant import Assistant
+    from kai.core.chat_store import ChatStore
+    from kai.core.config import get_config
+    from kai.web.web_server import make_server
 
     config = get_config()
     if no_tools:

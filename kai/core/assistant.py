@@ -15,9 +15,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
-from config import Config, ModelConfig, AppConfig, Persona
-from memory import LongTermMemory
-from tools import (
+from kai.core.config import Config, ModelConfig, AppConfig, Persona
+from kai.core.memory import LongTermMemory
+from kai.tools.tools import (
     DESKTOP_TOOL_NAMES,
     configure_tools,
     execute_tool,
@@ -26,14 +26,14 @@ from tools import (
 )
 
 # Reusable parts (also re-exported for backward compat).
-from retry import (
+from kai.core.retry import (
     RETRYABLE_STATUS_CODES,
     EventCallback,
     RetryableRequestError,
     TokenCallback,
     request_with_retry,
 )
-from history import (
+from kai.core.history import (
     ChatHistory,
     Message,
     _has_tool_calls,
@@ -45,7 +45,7 @@ from history import (
     repair_history_body,
     sanitize_gemini_contents,
 )
-from links import LinkFlattener, PlainTextFilter, _MD_LINK_RE, _plain_link, flatten_markdown_links, sanitize_reply_links
+from kai.tools.links import LinkFlattener, PlainTextFilter, _MD_LINK_RE, _plain_link, flatten_markdown_links, sanitize_reply_links
 
 # Tools that change things. After web content is in the conversation, the user must approve them.
 SENSITIVE_AFTER_WEB = {"write_file", "remember"}

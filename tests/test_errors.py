@@ -6,8 +6,8 @@ tmp = tempfile.mkdtemp()
 os.environ.update(MODEL_PROVIDER="gemini", GEMINI_API_KEY="fake", AUTO_SAVE="false",
     WORKSPACE_DIR=f"{tmp}/ws", CHAT_HISTORY_FILE=f"{tmp}/h.jsonl",
     MEMORY_FILE=f"{tmp}/m.json", PERSONA_FILE=f"{tmp}/p.json")
-import assistant as A
-from config import Config
+import kai.core.assistant as A
+from kai.core.config import Config
 
 
 class Dropping:
@@ -43,7 +43,7 @@ class NetworkErrorTests(unittest.TestCase):
 
     def test_retry_after_clamped(self):
         from unittest.mock import Mock, patch
-        from retry import request_with_retry
+        from kai.core.retry import request_with_retry
 
         fake_resp = Mock()
         fake_resp.status_code = 429

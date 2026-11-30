@@ -1,6 +1,6 @@
 """Calculator must stay fast and safe."""
 import time, unittest
-from tools import execute_tool
+from kai.tools.tools import execute_tool
 
 
 def calc(expr):
@@ -57,7 +57,7 @@ class ReadFileLimitTests(unittest.TestCase):
     def setUp(self):
         import tempfile
         from pathlib import Path
-        import tools
+        from kai.tools import tools
         self.tools = tools
         self.old_root = tools.WORKSPACE_ROOT
         self.tmp = Path(tempfile.mkdtemp()).resolve()
@@ -87,17 +87,17 @@ class ReadFileLimitTests(unittest.TestCase):
 
 class TimezoneTests(unittest.TestCase):
     def test_known_zone_and_utc(self):
-        import tools
+        from kai.tools import tools
         self.assertIn("UTC", tools.get_current_time("UTC"))
 
     def test_bad_name_gives_clear_error(self):
-        import tools
+        from kai.tools import tools
         with self.assertRaises(ValueError) as cm:
             tools.get_current_time("Nowhere/Land")
         self.assertIn("Unknown timezone", str(cm.exception))
 
     def test_missing_database_tells_user_to_install_tzdata(self):
-        import tools
+        from kai.tools import tools
         from unittest import mock
         from zoneinfo import ZoneInfoNotFoundError
         with mock.patch.object(tools, "ZoneInfo", side_effect=ZoneInfoNotFoundError("x")):
@@ -110,8 +110,8 @@ class ReminderToolTests(unittest.TestCase):
     def setUp(self):
         import tempfile
         from pathlib import Path
-        import tools
-        from reminders import ReminderStore
+        from kai.tools import tools
+        from kai.tools.reminders import ReminderStore
 
         self.tools = tools
         self.tmp_dir = tempfile.mkdtemp()
@@ -180,8 +180,8 @@ class ReminderToolTests(unittest.TestCase):
         self.assertIn("delete_reminder", names)
 
         # Check Gemini conversion
-        from assistant import Assistant
-        from config import Config
+        from kai.core.assistant import Assistant
+        from kai.core.config import Config
         a = Assistant(Config())
         gemini_tools = a._gemini_tools_payload(openai_tools)
         self.assertIsNotNone(gemini_tools)

@@ -1,7 +1,7 @@
 """Memory should not collect near-identical copies of the same fact."""
 import tempfile, unittest
 from pathlib import Path
-from memory import LongTermMemory
+from kai.core.memory import LongTermMemory
 
 
 class DuplicateTests(unittest.TestCase):

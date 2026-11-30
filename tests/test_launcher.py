@@ -14,7 +14,7 @@ import sys
 import unittest
 from unittest import mock
 
-import launcher
+from kai.web import launcher
 from main import parse_arguments
 
 
@@ -61,15 +61,15 @@ class TestPortHandling(unittest.TestCase):
 
     def test_get_target_port_when_port_is_free(self):
         """When default port is free, get_target_port returns (port, False)."""
-        with mock.patch("launcher.is_port_in_use", return_value=False):
+        with mock.patch("kai.web.launcher.is_port_in_use", return_value=False):
             port, already_running = launcher.get_target_port(8000)
             self.assertEqual(port, 8000)
             self.assertFalse(already_running)
 
     def test_get_target_port_when_kai_is_already_running(self):
         """When KAI is already running on the port, get_target_port reuses it."""
-        with mock.patch("launcher.is_port_in_use", return_value=True), \
-             mock.patch("launcher.is_kai_server", return_value=True):
+        with mock.patch("kai.web.launcher.is_port_in_use", return_value=True), \
+             mock.patch("kai.web.launcher.is_kai_server", return_value=True):
             port, already_running = launcher.get_target_port(8000)
             self.assertEqual(port, 8000)
             self.assertTrue(already_running)
@@ -80,8 +80,8 @@ class TestPortHandling(unittest.TestCase):
             # 8000 and 8001 are in use; 8002 is free
             return p in (8000, 8001)
 
-        with mock.patch("launcher.is_port_in_use", side_effect=fake_is_port_in_use), \
-             mock.patch("launcher.is_kai_server", return_value=False):
+        with mock.patch("kai.web.launcher.is_port_in_use", side_effect=fake_is_port_in_use), \
+             mock.patch("kai.web.launcher.is_kai_server", return_value=False):
             with io.StringIO() as buf, contextlib.redirect_stdout(buf):
                 port, already_running = launcher.get_target_port(8000)
                 output = buf.getvalue()
@@ -108,7 +108,7 @@ class TestServerReadyWait(unittest.TestCase):
 
 
 class TestPywebviewFallback(unittest.TestCase):
-    @mock.patch("launcher.open_browser")
+    @mock.patch("kai.web.launcher.open_browser")
     def test_fallback_to_browser_when_pywebview_missing(self, mock_browser):
         """When pywebview is not installed, print install message and fall back to browser."""
         orig_import = builtins.__import__
@@ -129,7 +129,7 @@ class TestPywebviewFallback(unittest.TestCase):
         self.assertIn("Install it with: pip install pywebview", output)
         self.assertIn("Falling back to opening the default browser...", output)
 
-    @mock.patch("launcher.open_browser")
+    @mock.patch("kai.web.launcher.open_browser")
     def test_native_window_opened_when_pywebview_installed(self, mock_browser):
         """When pywebview is installed, open native window with correct settings."""
         mock_webview = mock.MagicMock()

@@ -9,7 +9,7 @@ from unittest import mock
 
 import numpy as np
 
-import config as C
+import kai.core.config as C
 from voice import (
     FakeAudioPlayer,
     FakeAudioRecorder,

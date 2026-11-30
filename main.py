@@ -8,8 +8,8 @@ import argparse
 import sys
 from typing import Optional
 
-from config import Persona, get_config
-from assistant import Assistant
+from kai.core.config import Persona, get_config
+from kai.core.assistant import Assistant
 from voice import VOICE_IMPORT_ERROR, VOICE_SUPPORTED, get_engine, get_voice_input, speak_response
 
 VOICE_AVAILABLE = VOICE_SUPPORTED
@@ -333,8 +333,8 @@ def parse_arguments(argv: Optional[list[str]] = None) -> argparse.Namespace:
 
 def start_cli_scheduler(on_notify=None):
     """Start background reminder scheduler for CLI mode."""
-    from reminders import ReminderScheduler
-    from tools import get_reminder_store
+    from kai.tools.reminders import ReminderScheduler
+    from kai.tools.tools import get_reminder_store
 
     def _default_notify(event):
         text = event.get("text", "")
@@ -438,7 +438,7 @@ def main() -> None:
         show_help()
         return
 
-    from launcher import get_launch_mode, launch
+    from kai.web.launcher import get_launch_mode, launch
 
     mode = get_launch_mode(args)
     if mode == "cli":

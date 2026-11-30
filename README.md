@@ -18,7 +18,7 @@ It can search the web, read your documents, use tools, and remember facts you gi
 - Long-term memory in `memory.json`. KAI is told to claim only what is saved there, not to invent shared history
 - KAI is told not to claim abilities it does not have (calls, email)
 
-**Website** (`python web_server.py`)
+**Website** (`python main.py --web`)
 - Chat page with live replies, bold text, lists, code blocks with language badges and "Copy code" buttons, and clickable links
 - Quick prompt editing: press **Up Arrow (`↑`)** in an empty input to recall your last message, or click the **Edit** button (✎) on any previous user message bubble
 - Several saved chats with sidebar live search filter, pin chats to top (📌), inline renaming (✎), and delete
@@ -141,13 +141,13 @@ python main.py --cli --voice
 Direct server start (without auto-launching UI):
 
 ```powershell
-python web_server.py
-python web_server.py --port 9000
+python -m kai.web.web_server
+python -m kai.web.web_server --port 9000
 ```
 
 In the terminal, type `/help` for commands such as `/clear`, `/memory list`, `/persona` and `/tools`.
 
-The terminal keeps its chat in `chat_history.jsonl`. The website keeps its chats in a `chats/` folder. The first time you open the website, your old terminal history is copied in as a chat.
+The terminal keeps its chat in `data/chat_history.jsonl`. The website keeps its chats in `data/chats/`. On startup, any legacy root-level `chat_history.jsonl`, `memory.json`, `persona.json`, `chats/`, and `desktop_actions.log` are copied non-destructively into `data/`. The first time you open the website, your old terminal history is copied in as a chat.
 
 ## Reminders & Routines
 
@@ -223,43 +223,37 @@ Every desktop tool is registered with an explicit risk level:
 - The `dir` command is executed natively in Python by listing the allowed workspace folder, never invoking `cmd.exe`.
 
 ### Audit log
-All desktop actions—whether safe, confirmed, denied by user, blocked by policy, or failed—are recorded in `desktop_actions.log` with UTC timestamps, tool names, arguments, decisions, and output.
+All desktop actions—whether safe, confirmed, denied by user, blocked by policy, or failed—are recorded in `data/logs/desktop_actions.log` with UTC timestamps, tool names, arguments, decisions, and output.
 
 ### Desktop control limits
 - **Prompt injection**: Safe tools (`open_url`, `open_app`, and `list_folder`) run without confirmation, so web content the model reads could trigger them. Confirm-risk tools protect against the dangerous cases (file modifications, command execution, screenshots, and clipboard changes).
 - **Provider privacy**: With Gemini or Mistral, tool results go to the cloud provider; with Ollama they stay local. Avoid `get_clipboard` with sensitive clipboard contents.
 
-## Files
+## Project structure
 
-How the pieces fit together is explained in [ARCHITECTURE.md](ARCHITECTURE.md).
+How the pieces fit together is explained in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-| File | What it does |
+| Path | What it does |
 |---|---|
-| `main.py` | Terminal app and launcher entrypoint |
-| `launcher.py` | Port check, server startup wait, and browser/desktop window launcher |
-| `web_server.py` | Local web server (Python standard library only) |
-| `index.html`, `app.js` | Classic website UI: chat interface, streaming, model picker, search, markdown renderer, visual memory editor |
-| `ui/` | Tactical HUD interface (`hud.html`, `hud.css`, `hud.js`) |
-| `assistant.py` | The core: providers, streaming, tool loop, safety checks (imports `history.py`, `retry.py`, `links.py`) |
-| `history.py` | Messages, repair, truncation, Gemini sanitizing |
-| `retry.py` | HTTP retry with backoff |
-| `links.py` | Plain-text link flattening |
-| `tools.py` | Tools the model can call |
-| `reminders.py` | Background scheduler, time parser, and persistent storage for reminders and routines |
-| `documents.py` | Reads PDF/Word/text files and finds the passages that match a question |
-| `chat_store.py` | Saved chats for the website (supports pinning, renaming, and metadata) |
-| `memory.py` | Long-term memory (supports adding, editing, removing, and deduplication) |
-| `config.py` | Settings from `.env` |
-| `voice/` | Optional speech input and output (`pipeline.py`, `stt.py`, `tts.py`, `wake.py`, `audio.py`, `legacy.py`) |
+| `main.py` | Thin CLI and launcher entrypoint (`--cli`, `--web`, `--window`, `--ui hud`) |
+| `kai/paths.py` | Single source of truth for project paths (`ROOT`, `DATA_DIR`, `UI_DIR`, `WORKSPACE_DIR`, `MODELS_DIR`) and non-destructive `data/` migration |
+| `kai/core/` | Core brain & storage: `assistant.py`, `config.py`, `history.py`, `memory.py`, `chat_store.py`, `retry.py`, `search_query.py` |
+| `kai/tools/` | Model tools & helpers: `tools.py`, `documents.py`, `links.py`, `reminders.py` |
+| `kai/web/` | Local HTTP server & launcher: `web_server.py`, `launcher.py` |
+| `ui/` | Classic UI (`index.html`, `app.js`), Tactical HUD (`hud.html`, `hud.css`, `hud.js`), and shared `render-md.js` |
 | `desktop/` | Desktop control package: tool registry, safety checks, audit logger, file, app, and system tools |
-| `test_*.py` | Automated tests |
+| `voice/` | Optional speech input and output (`pipeline.py`, `stt.py`, `tts.py`, `wake.py`, `audio.py`, `legacy.py`) |
+| `tests/` | Automated Python (`test_*.py`) and JS (`test_render_md.js`) tests |
+| `docs/` | Architecture & planning docs (`ARCHITECTURE.md`, `DESKTOP_PLAN.md`) and screenshots |
+| `scripts/` | Manual voice smoke-test scripts |
 
-Created while running: `chat_history.jsonl`, `chats/` (with `.jsonl`, `.meta.json`, and `.docs.json`), `memory.json`, `persona.json`, `workspace/`, `desktop_actions.log`.
+Created while running (git-ignored): `data/` (`chat_history.jsonl`, `chats/`, `memory.json`, `persona.json`, `logs/desktop_actions.log`), `workspace/` (including `workspace/data/reminders.json`), and `models/`.
 
 ## Run the tests
 
 ```powershell
-python -m unittest
+python -m unittest discover -s tests -t .
+node tests/test_render_md.js
 ```
 
 ## Known limits

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from config import get_config
+from kai.core.config import get_config
 from voice.tts import SoundDevicePlayer, create_tts_engine
 
 

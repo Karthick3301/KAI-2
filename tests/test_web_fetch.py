@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 import requests
-import tools
+from kai.tools import tools
 
 PUBLIC_IP = "93.184.216.34"
 

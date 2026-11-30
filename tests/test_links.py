@@ -1,6 +1,6 @@
 import unittest
 
-from assistant import LinkFlattener, PlainTextFilter, flatten_markdown_links
+from kai.core.assistant import LinkFlattener, PlainTextFilter, flatten_markdown_links
 
 
 def run(pieces):
