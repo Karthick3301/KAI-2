@@ -743,6 +743,16 @@ button.topbar-btn:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.chat-title-tag {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  letter-spacing: 0.4px;
 }
 
 .chat-log {

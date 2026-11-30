@@ -867,6 +867,27 @@ class HudNewChatTests(unittest.TestCase):
         status, snap = self.request("POST", "/api/chat/new", {})
         self.assertEqual(status, 200)
         self.assertEqual(snap["history"], [])
+        self.assertEqual(snap["chat_title"], "New chat")
+
+    def test_snapshot_chat_title_updates_after_first_message_and_resets_on_new_chat(self):
+        _, st = self.request("GET", "/api/state")
+        self.assertEqual(st["chat_title"], "New chat")
+
+        self.request("POST", "/api/chat", {"message": "Explain quantum entanglement briefly"})
+        _, st = self.request("GET", "/api/state")
+        self.assertEqual(st["chat_title"], "Explain quantum entanglement briefly")
+
+        _, snap = self.request("POST", "/api/chat/new", {})
+        self.assertEqual(snap["chat_title"], "New chat")
+
+    def test_hud_step3_ui_elements_and_tooltip(self):
+        hud_html = (web_server.STATIC_DIR / "hud.html").read_text(encoding="utf-8")
+        hud_js = (web_server.STATIC_DIR / "hud.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="hudChatTitle"', hud_html)
+        self.assertIn('title="Clear screen only (keeps chat context)"', hud_html)
+        self.assertIn('"New chat started."', hud_js)
+        self.assertIn('setState("IDLE")', hud_js)
 
 
 if __name__ == "__main__":

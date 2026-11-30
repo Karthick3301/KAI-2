@@ -548,11 +548,17 @@
     btn.disabled = !hasHistory;
   }
 
-  function applyAppState(state, loadHistory) {
+  function applyAppState(state, loadHistory, emptyHistoryMessage = null) {
     cachedState = state || {};
     const name = state.name || "KAI";
     if ($("brandTitle")) $("brandTitle").textContent = name.toUpperCase();
     if ($("coreAssistantName")) $("coreAssistantName").textContent = name.toUpperCase();
+
+    if ($("hudChatTitle")) {
+      const title = state.chat_title || "New chat";
+      $("hudChatTitle").textContent = title;
+      $("hudChatTitle").title = title;
+    }
 
     const engineLabel = `${state.model || "--"} // ${state.provider || "--"}`;
     if ($("footerModel")) $("footerModel").textContent = engineLabel;
@@ -571,10 +577,18 @@
     renderDocs(state.docs);
     syncNewChatButton();
 
-    if (loadHistory && Array.isArray(state.history) && state.history.length > 0) {
-      state.history.forEach((m) => {
-        appendMessage(m.role === "assistant" ? "KAI" : "YOU", m.content);
-      });
+    if (loadHistory) {
+      const hasHistory = Array.isArray(state.history) && state.history.length > 0;
+      if (emptyHistoryMessage !== null && $("chatLog")) {
+        $("chatLog").innerHTML = "";
+      }
+      if (hasHistory) {
+        state.history.forEach((m) => {
+          appendMessage(m.role === "assistant" ? "KAI" : "YOU", m.content);
+        });
+      } else if (emptyHistoryMessage) {
+        appendMessage("SYSTEM", emptyHistoryMessage);
+      }
     }
   }
 
@@ -647,7 +661,9 @@
         appendMessage("SYSTEM", `Error starting new chat: ${data.error || `HTTP ${res.status}`}`);
         return;
       }
-      applyAppState(data, true);
+      applyAppState(data, true, "New chat started.");
+      setState("IDLE");
+      if (cmdInput) cmdInput.focus();
     } catch (e) {
       appendMessage("SYSTEM", `Error starting new chat: ${e.message}`);
     } finally {

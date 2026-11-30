@@ -96,6 +96,19 @@ class ChatStore:
         existing.update(data)
         path.write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
 
+    @staticmethod
+    def _format_title(first: str, meta: Dict[str, Any]) -> str:
+        custom_title = str(meta.get("title", "")).strip()
+        display_title = custom_title or (first[:TITLE_CHARS].rstrip() + ("..." if len(first) > TITLE_CHARS else ""))
+        return display_title or "New chat"
+
+    def title_for(self, chat_id: str) -> str:
+        if not self.valid_id(chat_id):
+            return "New chat"
+        path = self.path(chat_id)
+        first = self._chat_meta(path, chat_id)[0] if path.exists() else ""
+        return self._format_title(first, self.get_meta(chat_id))
+
     def list(self, keep: Optional[str] = None) -> List[Dict[str, Any]]:
         """Chats with at least one user message (plus `keep`, the open one), newest first."""
         rows = []
@@ -109,10 +122,9 @@ class ChatStore:
             meta = self.get_meta(chat_id)
             custom_title = str(meta.get("title", "")).strip()
             pinned = bool(meta.get("pinned", False))
-            display_title = custom_title or (first[:TITLE_CHARS].rstrip() + ("..." if len(first) > TITLE_CHARS else ""))
             rows.append({
                 "id": chat_id,
-                "title": display_title or "New chat",
+                "title": self._format_title(first, meta),
                 "custom_title": custom_title,
                 "pinned": pinned,
                 "messages": count,
