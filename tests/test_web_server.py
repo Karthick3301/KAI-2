@@ -746,5 +746,84 @@ class ActivityTests(ServerCase):
         ])
 
 
+class HudChatSwitcherStep1Tests(unittest.TestCase):
+    def setUp(self):
+        from kai.core.chat_store import ChatStore
+        from kai.core.config import AppConfig, Persona
+        from kai.core.history import ChatHistory, Message
+
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.store = ChatStore(f"{self.tmp}/chats")
+
+        class HistoryBackedAssistant(FakeAssistant):
+            def __init__(self, tmp_dir):
+                super().__init__()
+                self.persona = Persona(name="KAI", role="helper")
+                self.chat_history = ChatHistory(
+                    AppConfig(auto_save=True, chat_history_file=f"{tmp_dir}/init_unused.jsonl")
+                )
+
+            def get_history(self):
+                return self.chat_history.messages
+
+            def switch_chat(self, filepath):
+                self.chat_file = filepath
+                self.chat_history.history_file = web_server.Path(filepath)
+                self.chat_history.messages = []
+                self.chat_history.load()
+                self.chat_history.normalize()
+                self.chat_history.truncate()
+                if not any(m.role == "system" for m in self.chat_history.messages):
+                    self.chat_history.messages.insert(0, Message(role="system", content="You are KAI."))
+
+            def chat(self, message, on_token=None, on_event=None, context=None, **kwargs):
+                self.chat_history.add_message(Message(role="user", content=message))
+                reply = super().chat(message, on_token=on_token, on_event=on_event, context=context, **kwargs)
+                self.chat_history.add_message(Message(role="assistant", content=reply))
+                return reply
+
+        self.assistant = HistoryBackedAssistant(self.tmp)
+        self.assistant.app_config.workspace_dir = self.tmp
+        self.server = web_server.make_server(self.assistant, "127.0.0.1", 0, store=self.store)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        try:
+            self.server.state.stop_reminders()
+        except Exception:
+            pass
+        self.server.shutdown()
+        self.server.server_close()
+
+    def request(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        hdrs = {"Host": f"127.0.0.1:{self.port}"}
+        if body is not None:
+            hdrs["Content-Type"] = "application/json"
+        conn.request(method, path, json.dumps(body) if body is not None else None, hdrs)
+        resp = conn.getresponse()
+        raw = resp.read()
+        conn.close()
+        return resp.status, json.loads(raw) if raw.startswith(b"{") else raw
+
+    def test_snapshot_exposes_chat_title_and_busy(self):
+        status, st = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(st["chat_title"], "New chat")
+        self.assertFalse(st["busy"])
+
+        self.request("POST", "/api/chat", {"message": "First topic title"})
+        status, st = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(st["chat_title"], "First topic title")
+
+    def test_hud_chats_dropdown_markup_present(self):
+        hud_html = (web_server.STATIC_DIR / "hud.html").read_text(encoding="utf-8")
+        for marker in ('id="chatsBtn"', 'id="chatsMenu"', 'id="hudChatSearch"', 'id="hudChatList"', 'id="hudChatTitle"'):
+            self.assertIn(marker, hud_html)
+
+
 if __name__ == "__main__":
     unittest.main()

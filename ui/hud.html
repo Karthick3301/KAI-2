@@ -73,6 +73,14 @@
           <span id="liveClock" class="live-clock">00:00:00</span>
           <span id="liveDate" class="live-date">---</span>
         </div>
+        <div class="menu-anchor">
+          <button id="chatsBtn" type="button" class="topbar-btn" title="Switch to another saved chat" aria-expanded="false" aria-controls="chatsMenu">CHATS</button>
+          <div id="chatsMenu" class="hud-dropdown hud-dropdown-right hud-chats-dropdown" hidden>
+            <div class="dropdown-title"><span class="accent-bar"></span> SAVED CHATS</div>
+            <input id="hudChatSearch" type="search" class="hud-chat-search" placeholder="Search chats..." aria-label="Search chats" autocomplete="off" spellcheck="false">
+            <div id="hudChatList" class="hud-chat-list" role="listbox" aria-label="Saved chats"></div>
+          </div>
+        </div>
         <a href="/" class="topbar-btn" title="Switch to Classic Chat Interface">CLASSIC UI &#8599;</a>
         <button id="fullscreenBtn" type="button" class="icon-btn" title="Toggle Fullscreen (F11)" aria-label="Toggle Fullscreen">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
@@ -219,7 +227,7 @@
         <div class="panel-header">
           <span><span class="accent-bar"></span> COMMUNICATIONS</span>
           <div class="comms-header-right">
-            <span class="header-tag">LOG</span>
+            <span id="hudChatTitle" class="header-tag chat-title-tag" title="New chat">New chat</span>
             <button id="clearLogBtn" type="button" class="mini-switch-btn">CLEAR</button>
           </div>
         </div>
