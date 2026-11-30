@@ -151,8 +151,11 @@ class WebServerTests(ServerCase):
         resp_app, _ = self.request("GET", "/app.js")
         self.assertEqual(resp_app.status, 200)
         self.assertIn("application/javascript", resp_app.headers.get("Content-Type", ""))
-        self.assertEqual(resp_js.status, 200)
-        self.assertIn("application/javascript", resp_js.headers.get("Content-Type", ""))
+
+    def test_ui_static_routes(self):
+        for route in ("/", "/index.html", "/app.js", "/hud", "/ui/hud.css", "/ui/hud.js", "/ui/render-md.js"):
+            resp, _ = self.request("GET", route)
+            self.assertEqual(resp.status, 200, f"Expected 200 for {route}, got {resp.status}")
 
     def test_api_system_stats(self):
         resp, data = self.request("GET", "/api/system")

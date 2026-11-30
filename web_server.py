@@ -659,9 +659,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._reject()
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            page = STATIC_DIR / "index.html"
+            page = STATIC_DIR / "ui" / "index.html"
             if not page.exists():
-                return self._json({"error": "index.html is missing (keep it in the same folder as web_server.py)"}, 500)
+                return self._json({"error": "index.html is missing"}, 500)
             body = page.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -673,7 +673,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path == "/app.js":
-            page = STATIC_DIR / "app.js"
+            page = STATIC_DIR / "ui" / "app.js"
             if not page.exists():
                 return self._json({"error": "app.js is missing"}, 500)
             body = page.read_bytes()
