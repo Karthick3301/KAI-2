@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { renderMarkdown } = require("./ui/render-md.js");
+const { renderMarkdown } = require("../ui/render-md.js");
 
 // 1. HTML escaping
 {
