@@ -824,6 +824,64 @@ class HudChatSwitcherStep1Tests(unittest.TestCase):
         for marker in ('id="chatsBtn"', 'id="chatsMenu"', 'id="hudChatSearch"', 'id="hudChatList"', 'id="hudChatTitle"'):
             self.assertIn(marker, hud_html)
 
+    def test_hud_uses_chats_and_open_endpoints_without_delete_or_rename(self):
+        hud_js = (web_server.STATIC_DIR / "hud.js").read_text(encoding="utf-8")
+        app_js = (web_server.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn('fetch("/api/chats"', hud_js)
+        self.assertIn('fetch("/api/chat/open"', hud_js)
+        self.assertIn('api("/api/chat/open"', app_js)
+        self.assertIn("stopActiveReplyIfBusy", hud_js)
+        self.assertNotIn("/api/chat/delete", hud_js)
+        self.assertNotIn("/api/chat/rename", hud_js)
+
+    def test_open_chat_switches_active_chat_restores_history_and_updates_title(self):
+        self.request("POST", "/api/chat", {"message": "Alpha topic"})
+        chat1_id = self.server.state.chat_id
+
+        status, snap2 = self.request("POST", "/api/chat/new", {})
+        self.assertEqual(status, 200)
+        chat2_id = snap2["chat_id"]
+        self.request("POST", "/api/chat", {"message": "Beta topic"})
+
+        status, listed = self.request("GET", "/api/chats")
+        self.assertEqual(status, 200)
+        self.assertEqual(listed["active"], chat2_id)
+        self.assertEqual({c["id"] for c in listed["chats"]}, {chat1_id, chat2_id})
+
+        status, opened = self.request("POST", "/api/chat/open", {"id": chat1_id})
+        self.assertEqual(status, 200)
+        self.assertEqual(opened["chat_id"], chat1_id)
+        self.assertEqual(opened["chat_title"], "Alpha topic")
+        self.assertEqual([m["content"] for m in opened["history"]], ["Alpha topic", "Echo: Alpha topic"])
+        self.assertEqual(self.server.state.chat_id, chat1_id)
+
+    def test_open_chat_rejected_when_busy_and_succeeds_after_release(self):
+        self.request("POST", "/api/chat", {"message": "Chat one"})
+        chat1_id = self.server.state.chat_id
+        self.request("POST", "/api/chat/new", {})
+        self.request("POST", "/api/chat", {"message": "Chat two"})
+
+        self.assertTrue(self.server.state.busy.acquire(blocking=False))
+        try:
+            status, st = self.request("GET", "/api/state")
+            self.assertEqual(status, 200)
+            self.assertTrue(st["busy"])
+
+            status, err = self.request("POST", "/api/chat/open", {"id": chat1_id})
+            self.assertEqual(status, 409)
+            self.assertEqual(err.get("error"), "KAI is busy")
+        finally:
+            self.server.state.busy.release()
+
+        status, st = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertFalse(st["busy"])
+
+        status, opened = self.request("POST", "/api/chat/open", {"id": chat1_id})
+        self.assertEqual(status, 200)
+        self.assertEqual(opened["chat_id"], chat1_id)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -766,6 +766,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/state":
             return self._json(self._snapshot())
+        if path == "/api/chats":
+            return self._chats(path, {})
         if path == "/api/activity":
             return self._json(self.state.get_activity())
         if path == "/api/system":

@@ -537,11 +537,17 @@
     });
   }
 
-  function applyAppState(state, loadHistory) {
+  function applyAppState(state, loadHistory, emptyHistoryMessage = null) {
     cachedState = state || {};
     const name = state.name || "KAI";
     if ($("brandTitle")) $("brandTitle").textContent = name.toUpperCase();
     if ($("coreAssistantName")) $("coreAssistantName").textContent = name.toUpperCase();
+
+    if ($("hudChatTitle")) {
+      const title = state.chat_title || "New chat";
+      $("hudChatTitle").textContent = title;
+      $("hudChatTitle").title = title;
+    }
 
     const engineLabel = `${state.model || "--"} // ${state.provider || "--"}`;
     if ($("footerModel")) $("footerModel").textContent = engineLabel;
@@ -559,10 +565,18 @@
     }
     renderDocs(state.docs);
 
-    if (loadHistory && Array.isArray(state.history) && state.history.length > 0) {
-      state.history.forEach((m) => {
-        appendMessage(m.role === "assistant" ? "KAI" : "YOU", m.content);
-      });
+    if (loadHistory) {
+      const hasHistory = Array.isArray(state.history) && state.history.length > 0;
+      if (emptyHistoryMessage !== null && $("chatLog")) {
+        $("chatLog").innerHTML = "";
+      }
+      if (hasHistory) {
+        state.history.forEach((m) => {
+          appendMessage(m.role === "assistant" ? "KAI" : "YOU", m.content);
+        });
+      } else if (emptyHistoryMessage) {
+        appendMessage("SYSTEM", emptyHistoryMessage);
+      }
     }
   }
 
@@ -573,6 +587,37 @@
     } catch (e) {}
   }
   loadState(true);
+
+  async function waitUntilNotBusy(timeoutMs = 5000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch("/api/state", { cache: "no-store" });
+        if (res.ok) {
+          const st = await res.json();
+          if (!st.busy) return true;
+        }
+      } catch (e) {}
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  }
+
+  async function stopActiveReplyIfBusy(confirmMessage) {
+    if (!isBusy) return true;
+    if (!window.confirm(confirmMessage)) return false;
+    if (streamAbort) streamAbort.abort();
+    sendVoiceAction({ action: "stop" });
+    if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
+      window.speechSynthesis.cancel();
+    }
+    const free = await waitUntilNotBusy(5000);
+    if (!free) {
+      appendMessage("SYSTEM", "Error: KAI is still busy. Could not switch chats.");
+      return false;
+    }
+    return true;
+  }
 
   /* ---------- Drag-and-Drop File Upload ---------- */
   const dropZone = $("dropZone");
@@ -815,12 +860,136 @@
     };
   }
 
-  /* ---------- Menus (Setup & Controls) ---------- */
+  /* ---------- Menus (Setup, Controls & Chats) ---------- */
   function closeAllMenus() {
     if ($("setupMenu")) $("setupMenu").hidden = true;
     if ($("controlsMenu")) $("controlsMenu").hidden = true;
+    if ($("chatsMenu")) $("chatsMenu").hidden = true;
     if ($("setupBtn")) $("setupBtn").setAttribute("aria-expanded", "false");
     if ($("controlsBtn")) $("controlsBtn").setAttribute("aria-expanded", "false");
+    if ($("chatsBtn")) $("chatsBtn").setAttribute("aria-expanded", "false");
+  }
+
+  let cachedHudChats = { chats: [], active: "" };
+  let isSwitchingChat = false;
+
+  function renderHudChats() {
+    const listEl = $("hudChatList");
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    const all = Array.isArray(cachedHudChats.chats) ? cachedHudChats.chats : [];
+    const activeId = cachedHudChats.active || cachedState.chat_id || "";
+    const q = ($("hudChatSearch") ? $("hudChatSearch").value : "").toLowerCase().trim();
+    const filtered = q ? all.filter((c) => (c.title || "").toLowerCase().includes(q)) : all;
+
+    if (filtered.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "hud-chat-empty";
+      empty.textContent = all.length ? "No matching chats." : "No saved chats.";
+      listEl.appendChild(empty);
+      return;
+    }
+
+    filtered.forEach((c) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isActive = c.id === activeId;
+      btn.className = "hud-chat-item" + (isActive ? " active" : "");
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", String(isActive));
+      btn.title = c.title || "New chat";
+      if (c.pinned) {
+        const pin = document.createElement("span");
+        pin.textContent = "📌";
+        pin.setAttribute("aria-hidden", "true");
+        btn.appendChild(pin);
+      }
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "hud-chat-item-title";
+      titleSpan.textContent = c.title || "New chat";
+      btn.appendChild(titleSpan);
+
+      btn.onclick = () => openHudChat(c.id);
+      listEl.appendChild(btn);
+    });
+  }
+
+  async function loadHudChats() {
+    const listEl = $("hudChatList");
+    if (listEl) listEl.innerHTML = '<div class="hud-chat-empty">Loading chats...</div>';
+    try {
+      const res = await fetch("/api/chats", { cache: "no-store" });
+      if (!res.ok) {
+        if (listEl) listEl.innerHTML = '<div class="hud-chat-empty">Could not load chats.</div>';
+        return;
+      }
+      cachedHudChats = await res.json();
+      renderHudChats();
+    } catch (e) {
+      if (listEl) listEl.innerHTML = '<div class="hud-chat-empty">Could not load chats.</div>';
+    }
+  }
+
+  async function openHudChat(chatId) {
+    if (isSwitchingChat) return;
+    const activeId = cachedHudChats.active || cachedState.chat_id || "";
+    if (!chatId || chatId === activeId) {
+      closeAllMenus();
+      return;
+    }
+    if (isBusy) {
+      const ok = await stopActiveReplyIfBusy("KAI is still replying. Stop the current reply and switch chats?");
+      if (!ok) return;
+    } else {
+      sendVoiceAction({ action: "stop" });
+      if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    isSwitchingChat = true;
+    try {
+      const res = await fetch("/api/chat/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: chatId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        appendMessage("SYSTEM", `Error opening chat: ${data.error || `HTTP ${res.status}`}`);
+        return;
+      }
+      closeAllMenus();
+      cachedHudChats = { chats: data.chats || cachedHudChats.chats, active: data.chat_id || chatId };
+      applyAppState(data, true, "Chat loaded.");
+      setState("IDLE");
+      if (cmdInput) cmdInput.focus();
+    } catch (e) {
+      appendMessage("SYSTEM", `Error opening chat: ${e.message}`);
+    } finally {
+      isSwitchingChat = false;
+    }
+  }
+
+  if ($("chatsBtn")) {
+    $("chatsBtn").onclick = (e) => {
+      e.stopPropagation();
+      const open = $("chatsMenu").hidden;
+      closeAllMenus();
+      $("chatsMenu").hidden = !open;
+      $("chatsBtn").setAttribute("aria-expanded", String(open));
+      if (open) {
+        if ($("hudChatSearch")) {
+          $("hudChatSearch").value = "";
+          $("hudChatSearch").focus();
+        }
+        loadHudChats();
+      }
+    };
+  }
+  if ($("hudChatSearch")) {
+    $("hudChatSearch").addEventListener("input", renderHudChats);
+    $("hudChatSearch").addEventListener("click", (e) => e.stopPropagation());
   }
 
   if ($("setupBtn")) {
@@ -1285,6 +1454,7 @@
       if (cmdInput) cmdInput.focus();
       loadTasks();
       loadActivity();
+      await loadState(false);
     }
   }
 
