@@ -173,6 +173,7 @@ class AppConfig:
     tts_pronunciations: str = ""
     mic_device: str = ""
     speaker_device: str = ""
+    echo_tail_ms: Optional[int] = None  # None = auto (output latency + 250ms)
     barge_in: bool = False
     web_fetch_max_chars: int = 8000
     max_tool_result_chars: int = 4000
@@ -240,6 +241,11 @@ class Config:
             tts_pronunciations=os.getenv("TTS_PRONUNCIATIONS", "").strip(),
             mic_device=os.getenv("MIC_DEVICE", "").strip(),
             speaker_device=os.getenv("SPEAKER_DEVICE", "").strip(),
+            echo_tail_ms=(
+                max(0, min(5000, env_int("ECHO_TAIL_MS", 0)))
+                if os.getenv("ECHO_TAIL_MS", "").strip()
+                else None
+            ),
             barge_in=env_bool("BARGE_IN", False),
             web_fetch_max_chars=env_int("WEB_FETCH_MAX_CHARS", 8000),
             max_tool_result_chars=env_int("MAX_TOOL_RESULT_CHARS", 4000),

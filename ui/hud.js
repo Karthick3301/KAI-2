@@ -1290,21 +1290,27 @@
       const data = await res.json();
       if ($("micDeviceSelect")) {
         $("micDeviceSelect").innerHTML = '<option value="">Default Mic</option>';
+        const savedMic = String(serverVoiceState.mic_device || "");
         (data.inputs || []).forEach((d) => {
           const opt = document.createElement("option");
-          opt.value = String(d.index);
-          opt.textContent = d.name + (d.default ? " (Default)" : "");
-          if (String(d.index) === String(serverVoiceState.mic_device || "")) opt.selected = true;
+          const val = String(d.value || d.name || "");
+          opt.value = val;
+          const host = d.host_api ? ` (${d.host_api})` : "";
+          opt.textContent = d.name + host + (d.default ? " [Default]" : "");
+          if (savedMic && (val === savedMic || d.name === savedMic || String(d.index) === savedMic)) opt.selected = true;
           $("micDeviceSelect").appendChild(opt);
         });
       }
       if ($("speakerDeviceSelect")) {
         $("speakerDeviceSelect").innerHTML = '<option value="">Default Speaker</option>';
+        const savedSpk = String(serverVoiceState.speaker_device || "");
         (data.outputs || []).forEach((d) => {
           const opt = document.createElement("option");
-          opt.value = String(d.index);
-          opt.textContent = d.name + (d.default ? " (Default)" : "");
-          if (String(d.index) === String(serverVoiceState.speaker_device || "")) opt.selected = true;
+          const val = String(d.value || d.name || "");
+          opt.value = val;
+          const host = d.host_api ? ` (${d.host_api})` : "";
+          opt.textContent = d.name + host + (d.default ? " [Default]" : "");
+          if (savedSpk && (val === savedSpk || d.name === savedSpk || String(d.index) === savedSpk)) opt.selected = true;
           $("speakerDeviceSelect").appendChild(opt);
         });
       }

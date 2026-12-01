@@ -57,6 +57,8 @@ class VoicePipeline:
         confirm_handler: Optional[ConfirmHandler] = None,
         clock: Callable[[], float] = time.perf_counter,
         timing_log_path: str | Path = VOICE_TIMING_LOG_FILE,
+        echo_tail_ms: Optional[int] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.assistant = assistant
         self.wake_detector = wake_detector
@@ -73,6 +75,8 @@ class VoicePipeline:
         self.confirm_handler: ConfirmHandler = confirm_handler or (lambda _msg: False)
         self._clock = clock
         self.timing_store = VoiceTimingStore(log_path=timing_log_path)
+        self.echo_tail_ms = echo_tail_ms
+        self._sleep = sleep_fn
 
         self._stop_loop = threading.Event()
         self._turn_cancel = threading.Event()
@@ -112,6 +116,21 @@ class VoicePipeline:
         self._speech_stop.clear()
         return self.state_machine.unmute()
 
+    def _apply_echo_tail(self) -> None:
+        """Keep mic gated briefly after playback so speaker tail is not re-captured."""
+        if self._turn_cancel.is_set() or self.state_machine.muted:
+            return
+        if self.echo_tail_ms is not None:
+            tail_ms = max(0, int(self.echo_tail_ms))
+        else:
+            lat_ms = float(getattr(self.player, "output_latency_ms", 0.0) or 0.0)
+            tail_ms = int(round(lat_ms)) + 250
+        if tail_ms > 0:
+            self._sleep(tail_ms / 1000.0)
+        flush_fn = getattr(self.recorder, "flush", None)
+        if callable(flush_fn):
+            flush_fn()
+
     def speak_text(self, text: str) -> None:
         """Speak a standalone notice (e.g. a fired reminder) under half-duplex rules."""
         cleaned = clean_text_for_speech(text)
@@ -123,6 +142,7 @@ class VoicePipeline:
         try:
             self._speak_sentence(cleaned)
         finally:
+            self._apply_echo_tail()
             self.state_machine.finish_speaking()
             self.wake_detector.reset()
 
@@ -272,6 +292,8 @@ class VoicePipeline:
 
             if reply:
                 self._emit_transcript("assistant", reply)
+            if speaking_started:
+                self._apply_echo_tail()
             self.state_machine.finish_speaking()
             self.wake_detector.reset()
             return reply
@@ -313,12 +335,13 @@ class VoicePipeline:
                     time.sleep(0.1)
                     continue
                 try:
+                    mic_dev = getattr(self.recorder, "device", self.mic_device)
                     with sd.InputStream(
                         samplerate=16000,
                         channels=1,
                         dtype="int16",
                         blocksize=chunk_samples,
-                        device=self.mic_device,
+                        device=mic_dev,
                     ) as stream:
                         while not self._stop_loop.is_set() and self.state_machine.can_listen():
                             data, _overflow = stream.read(chunk_samples)

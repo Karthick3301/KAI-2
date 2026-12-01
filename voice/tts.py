@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from kai.paths import MODELS_DIR
-from voice.audio import _import_sounddevice, parse_device_setting
+from voice.audio import _import_sounddevice, parse_device_setting, select_working_output_device
 from voice.interfaces import AudioPlayer, TTSEngine
 
 DEFAULT_PIPER_VOICE = "en_US-lessac-medium"
@@ -421,7 +421,12 @@ class SoundDevicePlayer(AudioPlayer):
         sentence_pause_ms: int = 0,
         queue_maxsize: int = 64,
     ) -> None:
+        self.device_setting = (device or "").strip()
         self.device = parse_device_setting(device)
+        self.fallback_notice: str = ""
+        self.output_latency_ms: float = 50.0
+        self.host_api: str = ""
+        self._probed: bool = False
         self.sentence_pause_ms = max(0, int(sentence_pause_ms))
         self._queue: queue.Queue[Optional[Tuple[Any, Optional[threading.Event], Optional[threading.Event]]]] = queue.Queue(
             maxsize=max(4, int(queue_maxsize))
@@ -470,6 +475,18 @@ class SoundDevicePlayer(AudioPlayer):
 
     def _ensure_stream(self, sd: Any, sample_rate: int) -> Tuple[Any, int]:
         with self._stream_lock:
+            if not self._probed:
+                self._probed = True
+                if self.device_setting or getattr(sd, "RawOutputStream", None) is not None:
+                    probed_idx, notice, lat_ms, host_api = select_working_output_device(
+                        self.device_setting, sd_module=sd
+                    )
+                    if probed_idx is not None:
+                        self.device = probed_idx
+                    if notice:
+                        self.fallback_notice = notice
+                    self.output_latency_ms = lat_ms
+                    self.host_api = host_api
             if self._stream is None:
                 self._stream, self._stream_rate = self._open_stream(sd, sample_rate)
             return self._stream, int(self._stream_rate or sample_rate)

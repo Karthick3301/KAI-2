@@ -416,7 +416,11 @@ class KaiState:
                 language=whisper_lang,
                 mic_device=mic_dev,
                 on_transcript=_on_transcript,
+                echo_tail_ms=getattr(cfg, "echo_tail_ms", None),
             )
+            for notice in (getattr(recorder, "fallback_notice", ""), getattr(player, "fallback_notice", "")):
+                if notice:
+                    _on_transcript("system", notice)
             return self.voice_pipeline
 
     def get_voice_state(self) -> Dict[str, Any]:
