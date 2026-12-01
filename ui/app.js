@@ -1409,8 +1409,20 @@ try { if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = 
 (function setupMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $("mic");
-  if (!SR) { btn.disabled = true; btn.title = "Voice input not supported in this browser (try Chrome or Edge)"; return; }
-  btn.title = "Hold to talk, release to send. Or click for 10s listening.";
+  if (!SR) {
+    btn.title = "Server mic (enable Voice on) — Browser voice - online not supported in this browser";
+    btn.onclick = () => {
+      if (window.__kaiServerVoiceEnabled) {
+        fetch("/api/voice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "listen_once" }),
+        }).catch(() => {});
+      }
+    };
+    return;
+  }
+  btn.title = "Server mic when Voice is on; otherwise Browser voice - online (hold or click)";
   let rec = null, finalText = "", downAt = 0, holding = false, touchEndAt = 0, listenTimer = 0;
   function clearListenTimer() { if (listenTimer) { clearTimeout(listenTimer); listenTimer = 0; } }
   function setLive(on, label) {
@@ -1443,7 +1455,7 @@ try { if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = 
     try { rec.start(); clearListenTimer(); listenTimer = setTimeout(() => { setLive(false); stopRec(); }, 10000); } catch (e) { rec = null; setLive(false); holding = false; clearListenTimer(); }
   }
   function stopRec() { clearListenTimer(); if (rec) { try { rec.stop(); } catch (e) { rec = null; setLive(false); holding = false; } } }
-  btn.addEventListener("mousedown", (e) => { if (busy || rec) return; holding = true; downAt = Date.now(); startRec(); setLive(true, "Release to send"); });
+  btn.addEventListener("mousedown", (e) => { if (window.__kaiServerVoiceEnabled || busy || rec) return; holding = true; downAt = Date.now(); startRec(); setLive(true, "Release to send"); });
   window.addEventListener("mouseup", () => {
     if (!holding || !rec) { holding = false; return; }
     holding = false;
@@ -1451,9 +1463,20 @@ try { if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = 
     setLive(false); stopRec();
   });
   btn.addEventListener("mouseleave", () => { if (holding && rec && Date.now() - downAt >= 300) { holding = false; setLive(false); stopRec(); } });
-  btn.addEventListener("touchstart", (e) => { if (busy || rec) return; holding = true; downAt = Date.now(); startRec(); setLive(true, "Release to send"); e.preventDefault(); }, { passive: false });
+  btn.addEventListener("touchstart", (e) => { if (window.__kaiServerVoiceEnabled || busy || rec) return; holding = true; downAt = Date.now(); startRec(); setLive(true, "Release to send"); e.preventDefault(); }, { passive: false });
   window.addEventListener("touchend", () => { if (!holding || !rec) return; holding = false; setLive(false); stopRec(); touchEndAt = Date.now(); });
-  btn.onclick = () => { if (busy) return; if (Date.now() - touchEndAt < 600) return; if (rec && Date.now() - downAt < 600) return; if (rec) { holding = false; setLive(false); stopRec(); } else startRec(); };
+  btn.onclick = () => {
+    if (busy) return;
+    if (window.__kaiServerVoiceEnabled) {
+      fetch("/api/voice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "listen_once" }),
+      }).catch(() => {});
+      return;
+    }
+    if (Date.now() - touchEndAt < 600) return; if (rec && Date.now() - downAt < 600) return; if (rec) { holding = false; setLive(false); stopRec(); } else startRec();
+  };
 })();
 
 /* ---------- composer ---------- */
@@ -1485,6 +1508,7 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
 
   function renderVoiceControls(vs) {
     if (!vs) return;
+    window.__kaiServerVoiceEnabled = Boolean(vs.enabled);
     if (voiceBtn) {
       voiceBtn.setAttribute("aria-pressed", String(Boolean(vs.enabled)));
       voiceBtn.textContent = vs.enabled ? "Voice on" : "Voice off";

@@ -68,6 +68,7 @@ class ModelConfig:
     max_tokens: int = 2048
     num_ctx: int = 8192  # how much text a local Ollama model can see at once
     ollama_base_url: str = "http://localhost:11434"
+    ollama_keep_alive: str = "30m"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     gemini_base_url_native: str = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -174,6 +175,11 @@ class AppConfig:
     mic_device: str = ""
     speaker_device: str = ""
     echo_tail_ms: Optional[int] = None  # None = auto (output latency + 250ms)
+    voice_style_prompt: str = (
+        "Answer in one to three short spoken sentences. No markdown, no lists, no URLs. "
+        "If the answer is long, give the key point and say the rest is on screen."
+    )
+    voice_model: str = ""
     barge_in: bool = False
     web_fetch_max_chars: int = 8000
     max_tool_result_chars: int = 4000
@@ -202,6 +208,7 @@ class Config:
             max_tokens=env_int("MAX_TOKENS", 2048),
             num_ctx=env_int("OLLAMA_NUM_CTX", 8192),
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"),
+            ollama_keep_alive=(os.getenv("OLLAMA_KEEP_ALIVE", "30m").strip() or "30m"),
             gemini_base_url=os.getenv(
                 "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"
             ).rstrip("/"),
@@ -246,6 +253,12 @@ class Config:
                 if os.getenv("ECHO_TAIL_MS", "").strip()
                 else None
             ),
+            voice_style_prompt=os.getenv(
+                "VOICE_STYLE_PROMPT",
+                "Answer in one to three short spoken sentences. No markdown, no lists, no URLs. "
+                "If the answer is long, give the key point and say the rest is on screen.",
+            ).strip(),
+            voice_model=os.getenv("VOICE_MODEL", "").strip(),
             barge_in=env_bool("BARGE_IN", False),
             web_fetch_max_chars=env_int("WEB_FETCH_MAX_CHARS", 8000),
             max_tool_result_chars=env_int("MAX_TOOL_RESULT_CHARS", 4000),

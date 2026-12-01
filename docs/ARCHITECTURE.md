@@ -196,6 +196,7 @@ Settings come from `.env`, read by `config.py`. The most important ones:
 | `WHISPER_MODEL`, `WHISPER_LANGUAGE`, `WHISPER_BEAM_SIZE`, `WHISPER_PROMPT` | Local `faster-whisper` model (`base`), language (`en`), beam size (`5`), and vocabulary prompt |
 | `TTS_RATE`, `TTS_SENTENCE_PAUSE_MS`, `TTS_PRONUNCIATIONS` | Speech speed (`1.0`), inter-sentence pause (`120` ms), and `WORD=spoken` pronunciation overrides (`KAI=Kai` by default) |
 | `ECHO_TAIL_MS` | Post-playback mic gate in ms (default: output latency + `250` ms) |
+| `VOICE_STYLE_PROMPT`, `VOICE_MODEL`, `OLLAMA_KEEP_ALIVE` | Spoken-reply style prompt (voice turns only), optional voice-only Ollama model, and Ollama `keep_alive` (`30m`) |
 
 ## 12. Testing
 

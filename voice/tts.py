@@ -263,6 +263,14 @@ class PiperTTS(TTSEngine):
         self._voice = PiperVoice.load(str(onnx_path), config_path=str(cfg_path))
         return self._voice
 
+    def warmup(self) -> bool:
+        """Warm up Piper ONNX session with a short dummy sentence."""
+        try:
+            audio, _sr = self.synthesize("Hello.")
+            return bool(audio is not None and len(audio) > 0)
+        except Exception:
+            return False
+
     def synthesize(self, text: str) -> Tuple[Any, int]:
         cleaned = clean_text_for_speech(text, pronunciations=self.pronunciations)
         if not cleaned:

@@ -120,8 +120,32 @@ class Assistant:
         self.desktop_confirm: Optional[Callable[[str], bool]] = None
         self.on_tool_activity: Optional[Callable[[str, Dict[str, Any], str], None]] = None
         self._transient_context: Optional[str] = None
+        self._voice_turn_style: Optional[str] = None
+        self._voice_turn_model: Optional[str] = None
         self._last_turn_sources: List[Dict[str, str]] = []
         self._ensure_system_message()
+
+    def _active_model_name(self) -> str:
+        return self._voice_turn_model or self.model_config.name
+
+    def warmup_voice(self) -> None:
+        """Send one tiny keep-alive request to Ollama in the background so the first voice turn is fast."""
+        if self.model_config.provider != "ollama":
+            return
+        model_name = (getattr(self.app_config, "voice_model", "") or "").strip() or self.model_config.name
+        keep_alive = getattr(self.model_config, "ollama_keep_alive", "30m") or "30m"
+        payload = {
+            "model": model_name,
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": False,
+            "keep_alive": keep_alive,
+            "options": {"num_predict": 1},
+        }
+        try:
+            url = f"{self.model_config.ollama_base_url}/api/chat"
+            request_with_retry("POST", url, json=payload, timeout=30)
+        except Exception:
+            pass
 
     def _notify_tool_activity(self, name: str, arguments: Dict[str, Any], result: str) -> None:
         if not self.on_tool_activity:
@@ -457,9 +481,10 @@ class Assistant:
 
         if self.model_config.provider == "ollama":
             payload = {
-                "model": self.model_config.name,
+                "model": self._active_model_name(),
                 "messages": ollama_messages(messages),
                 "stream": False,
+                "keep_alive": getattr(self.model_config, "ollama_keep_alive", "30m") or "30m",
                 "options": {
                     "temperature": self.model_config.temperature,
                     "num_predict": self.model_config.max_tokens,
@@ -592,9 +617,10 @@ class Assistant:
 
         if self.model_config.provider == "ollama":
             payload = {
-                "model": self.model_config.name,
+                "model": self._active_model_name(),
                 "messages": ollama_messages(messages),
                 "stream": True,
+                "keep_alive": getattr(self.model_config, "ollama_keep_alive", "30m") or "30m",
                 "options": {
                     "temperature": self.model_config.temperature,
                     "num_predict": self.model_config.max_tokens,
@@ -821,6 +847,7 @@ class Assistant:
         on_event: Optional[EventCallback] = None,
         context: Optional[str] = None,
         is_cancelled: Optional[Callable[[], bool]] = None,
+        voice_mode: bool = False,
     ) -> str:
         """`context` is untrusted text (for example document excerpts) shown to the model for
         this one question only. It is not saved in the chat history."""
@@ -831,10 +858,18 @@ class Assistant:
             flattener = LinkFlattener(plain.feed)
             on_token = flattener.feed
         self._transient_context = context or None
+        self._voice_turn_style = (
+            getattr(self.app_config, "voice_style_prompt", "") if voice_mode else None
+        ) or None
+        self._voice_turn_model = (
+            (getattr(self.app_config, "voice_model", "") or "").strip() if voice_mode else None
+        ) or None
         try:
             return self._chat_inner(user_message, on_token, on_event, is_cancelled=is_cancelled)
         finally:
             self._transient_context = None
+            self._voice_turn_style = None
+            self._voice_turn_model = None
             if flattener:
                 flattener.flush()
             if plain:
@@ -1011,6 +1046,11 @@ class Assistant:
                 self.chat_history.add_message(Message(role="assistant", content=final_text))
                 return final_text
             api_messages = self.chat_history.get_api_messages(self.model_config.provider)
+            if self._voice_turn_style and api_messages and api_messages[0].get("role") == "system":
+                api_messages = [dict(m) for m in api_messages]
+                api_messages[0]["content"] = (
+                    f"{api_messages[0]['content']}\n\n[Voice reply style]\n{self._voice_turn_style}"
+                )
             if turn_context:
                 api_messages = self._with_context(api_messages, turn_context)
             use_stream = bool(self.streaming and on_token)

@@ -259,11 +259,19 @@ class VoicePipeline:
             self.assistant.desktop_confirm = self.confirm_handler
             reply = ""
             try:
-                reply = self.assistant.chat(
-                    transcript,
-                    on_token=_on_token,
-                    is_cancelled=lambda: self._turn_cancel.is_set() or self.state_machine.muted,
-                )
+                try:
+                    reply = self.assistant.chat(
+                        transcript,
+                        on_token=_on_token,
+                        is_cancelled=lambda: self._turn_cancel.is_set() or self.state_machine.muted,
+                        voice_mode=True,
+                    )
+                except TypeError:
+                    reply = self.assistant.chat(
+                        transcript,
+                        on_token=_on_token,
+                        is_cancelled=lambda: self._turn_cancel.is_set() or self.state_machine.muted,
+                    )
                 if reply:
                     timer.mark_first_token()
             finally:
@@ -299,7 +307,7 @@ class VoicePipeline:
             return reply
 
     def preload(self) -> None:
-        """Load STT model and calibrate ambient VAD in the background before listening."""
+        """Load STT model, calibrate ambient VAD, and warm up Piper + Ollama in background."""
         self.state_machine.start_loading()
         try:
             preload_fn = getattr(self.stt, "preload", None)
@@ -308,6 +316,12 @@ class VoicePipeline:
             calibrate_fn = getattr(self.recorder, "calibrate", None)
             if callable(calibrate_fn):
                 calibrate_fn(0.7)
+            tts_warmup = getattr(self.tts, "warmup", None)
+            if callable(tts_warmup):
+                tts_warmup()
+            llm_warmup = getattr(self.assistant, "warmup_voice", None)
+            if callable(llm_warmup):
+                llm_warmup()
         finally:
             self.state_machine.finish_loading()
 
