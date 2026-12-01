@@ -533,7 +533,10 @@ class KaiState:
                     cfg.voice_enabled = True
             pipe = self._ensure_voice_pipeline()
             pipe.unmute()
-            if pipe.state_machine.can_listen():
+            if getattr(pipe, "_thread", None) is not None and pipe._thread.is_alive():
+                if hasattr(pipe, "trigger_listen_once"):
+                    pipe.trigger_listen_once()
+            elif pipe.state_machine.can_listen():
                 threading.Thread(target=pipe.run_turn, daemon=True, name="kai-voice-once").start()
             return self.get_voice_state()
 

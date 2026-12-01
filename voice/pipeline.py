@@ -81,6 +81,7 @@ class VoicePipeline:
         self._stop_loop = threading.Event()
         self._turn_cancel = threading.Event()
         self._speech_stop = threading.Event()
+        self._manual_trigger = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._turn_lock = threading.Lock()
         self._low_mic_streak: int = 0
@@ -99,6 +100,10 @@ class VoicePipeline:
                 self.on_transcript(role, text)
             except Exception:
                 pass
+
+    def trigger_listen_once(self) -> None:
+        """Interrupt wake-word wait so the loop immediately starts a spoken turn."""
+        self._manual_trigger.set()
 
     def stop_speaking(self) -> None:
         """Stop TTS playback immediately without muting the mic."""
@@ -429,14 +434,19 @@ class VoicePipeline:
                         device=mic_dev,
                     ) as stream:
                         while not self._stop_loop.is_set() and self.state_machine.can_listen():
+                            if self._manual_trigger.is_set():
+                                break
                             data, _overflow = stream.read(chunk_samples)
-                            if self.wake_detector.detect(data[:, 0]):
+                            if self._manual_trigger.is_set() or self.wake_detector.detect(data[:, 0]):
                                 break
                 except Exception as exc:
                     print(f"[Voice] Wake stream error: {exc}")
                     time.sleep(0.5)
                     continue
 
+                manual = self._manual_trigger.is_set()
+                if manual:
+                    self._manual_trigger.clear()
                 if not self._stop_loop.is_set() and self.state_machine.can_listen():
                     self.run_turn()
                     while (
