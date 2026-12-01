@@ -194,6 +194,7 @@ Settings come from `.env`, read by `config.py`. The most important ones:
 | `VOICE_WAKE_WORD` | Wake word for voice mode (default `hey kai`) |
 | `VAD_SENSITIVITY`, `VAD_SILENCE_MS` | Ambient VAD multiplier (default `2.5`) and end-of-speech silence cutoff (default `900` ms) |
 | `WHISPER_MODEL`, `WHISPER_LANGUAGE`, `WHISPER_BEAM_SIZE`, `WHISPER_PROMPT` | Local `faster-whisper` model (`base`), language (`en`), beam size (`5`), and vocabulary prompt |
+| `TTS_RATE`, `TTS_SENTENCE_PAUSE_MS`, `TTS_PRONUNCIATIONS` | Speech speed (`1.0`), inter-sentence pause (`120` ms), and `WORD=spoken` pronunciation overrides (`KAI=Kai` by default) |
 
 ## 12. Testing
 

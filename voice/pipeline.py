@@ -340,6 +340,9 @@ class VoicePipeline:
         """Stop the background wake-word loop and active playback cleanly."""
         self._stop_loop.set()
         self.stop_speaking()
+        close_fn = getattr(self.player, "close", None)
+        if callable(close_fn):
+            close_fn()
         t = self._thread
         if t is not None and t.is_alive():
             t.join(timeout=timeout)

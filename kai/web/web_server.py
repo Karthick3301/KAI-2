@@ -352,7 +352,7 @@ class KaiState:
             from voice.pipeline import VoicePipeline
             from voice.state import VoiceStateMachine
             from voice.stt import FasterWhisperSTT
-            from voice.tts import SoundDevicePlayer, create_tts_engine
+            from voice.tts import SoundDevicePlayer, create_tts_engine, parse_pronunciations
             from voice.wake import create_wake_detector
 
             cfg = getattr(self.assistant, "app_config", None)
@@ -366,6 +366,9 @@ class KaiState:
             vad_silence_ms = int(getattr(cfg, "vad_silence_ms", 900))
             tts_engine_name = getattr(cfg, "tts_engine", "piper")
             tts_voice = getattr(cfg, "tts_voice", "")
+            tts_rate = float(getattr(cfg, "tts_rate", 1.0))
+            tts_pause_ms = int(getattr(cfg, "tts_sentence_pause_ms", 120))
+            tts_pronunciations = parse_pronunciations(getattr(cfg, "tts_pronunciations", ""))
             mic_dev = getattr(cfg, "mic_device", "")
             spk_dev = getattr(cfg, "speaker_device", "")
             barge_in = bool(getattr(cfg, "barge_in", False))
@@ -382,8 +385,13 @@ class KaiState:
                 sensitivity=vad_sensitivity,
             )
             recorder = SoundDeviceRecorder(device=mic_dev, vad=vad)
-            tts = create_tts_engine(tts_engine_name, voice=tts_voice)
-            player = SoundDevicePlayer(device=spk_dev)
+            tts = create_tts_engine(
+                tts_engine_name,
+                voice=tts_voice,
+                rate=tts_rate,
+                pronunciations=tts_pronunciations,
+            )
+            player = SoundDevicePlayer(device=spk_dev, sentence_pause_ms=tts_pause_ms)
             sm = VoiceStateMachine(barge_in=barge_in)
 
             def _on_transcript(role: str, text: str) -> None:

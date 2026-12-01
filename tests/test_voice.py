@@ -264,10 +264,10 @@ class TTSTests(unittest.TestCase):
     def test_sentence_buffer_streams_sentences_early(self):
         buf = SentenceBuffer()
         out = []
-        for tok in ["Hello ", "there. ", "How ", "are you? ", "Final bit"]:
+        for tok in ["Hello ", "there. ", "How ", "are you doing today? ", "Final bit"]:
             out.extend(buf.feed(tok))
         out.extend(buf.flush())
-        self.assertEqual(out, ["Hello there.", "How are you?", "Final bit"])
+        self.assertEqual(out, ["Hello there.", "How are you doing today?", "Final bit"])
 
     def test_missing_piper_prints_clear_message_without_crashing(self):
         import io

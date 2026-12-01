@@ -168,6 +168,9 @@ class AppConfig:
     vad_silence_ms: int = 900
     tts_engine: str = "piper"
     tts_voice: str = ""
+    tts_rate: float = 1.0
+    tts_sentence_pause_ms: int = 120
+    tts_pronunciations: str = ""
     mic_device: str = ""
     speaker_device: str = ""
     barge_in: bool = False
@@ -232,6 +235,9 @@ class Config:
             vad_silence_ms=max(200, min(5000, env_int("VAD_SILENCE_MS", 900))),
             tts_engine=(os.getenv("TTS_ENGINE", "piper").strip().lower() or "piper"),
             tts_voice=os.getenv("TTS_VOICE", "").strip(),
+            tts_rate=max(0.5, min(2.0, env_float("TTS_RATE", 1.0))),
+            tts_sentence_pause_ms=max(0, min(1000, env_int("TTS_SENTENCE_PAUSE_MS", 120))),
+            tts_pronunciations=os.getenv("TTS_PRONUNCIATIONS", "").strip(),
             mic_device=os.getenv("MIC_DEVICE", "").strip(),
             speaker_device=os.getenv("SPEAKER_DEVICE", "").strip(),
             barge_in=env_bool("BARGE_IN", False),

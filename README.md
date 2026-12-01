@@ -182,7 +182,7 @@ KAI supports optional server-side hands-free voice conversation (`sounddevice` c
   - `VOICE_ENABLED=false`, `WAKE_MODEL=hey_jarvis` (or `keyword` fallback using Whisper, higher CPU), `WAKE_SENSITIVITY=0.5`
   - `VAD_SENSITIVITY=2.5`, `VAD_SILENCE_MS=900`
   - `WHISPER_MODEL=base` (`tiny` | `base` | `small`), `WHISPER_LANGUAGE=en`, `WHISPER_BEAM_SIZE=5`, `WHISPER_PROMPT="KAI, Karthick, HUD, Ollama, Antigravity"`
-  - `TTS_ENGINE=piper` (`piper` | `edge` | `legacy`), `TTS_VOICE=`, `MIC_DEVICE=`, `SPEAKER_DEVICE=`, `BARGE_IN=false`
+  - `TTS_ENGINE=piper` (`piper` | `edge` | `legacy`), `TTS_VOICE=`, `TTS_RATE=1.0`, `TTS_SENTENCE_PAUSE_MS=120`, `TTS_PRONUNCIATIONS=`, `MIC_DEVICE=`, `SPEAKER_DEVICE=`, `BARGE_IN=false`
 - **Controls & Safety**:
   - **HUD (`/hud`)**: `VOICE: OFF/LIVE` toggle, `MIC` (single turn), `MUTE` (`F4`), `AUDIO` device dropdowns, and `STOP` (`Esc`). Fired reminders are spoken aloud when voice is on.
   - **Classic UI (`/`)**: `Voice off/on` and `Mute` (`F4`) buttons in the header.
