@@ -57,7 +57,10 @@ def list_audio_devices(sd_module: Any = None) -> Dict[str, List[Dict[str, Any]]]
     best_outputs: Dict[str, Tuple[int, bool, Dict[str, Any]]] = {}
     try:
         devices = sd.query_devices()
-        host_names = _get_host_api_names(sd)
+        hostapis = sd.query_hostapis()
+        host_names = {idx: str(h.get("name", "")) for idx, h in enumerate(hostapis)}
+        host_def_in = {int(h.get("default_input_device", -1)) for h in hostapis}
+        host_def_out = {int(h.get("default_output_device", -1)) for h in hostapis}
         default_in, default_out = sd.default.device
         for idx, dev in enumerate(devices):
             host_idx = int(dev.get("hostapi", -1))
@@ -72,7 +75,7 @@ def list_audio_devices(sd_module: Any = None) -> Dict[str, List[Dict[str, Any]]]
 
             in_ch = int(dev.get("max_input_channels", 0))
             if in_ch > 0:
-                is_def = idx == default_in
+                is_def = idx == default_in or idx in host_def_in
                 entry = {
                     "index": idx,
                     "name": name,
@@ -91,7 +94,7 @@ def list_audio_devices(sd_module: Any = None) -> Dict[str, List[Dict[str, Any]]]
 
             out_ch = int(dev.get("max_output_channels", 0))
             if out_ch > 0:
-                is_def = idx == default_out
+                is_def = idx == default_out or idx in host_def_out
                 entry = {
                     "index": idx,
                     "name": name,
@@ -256,10 +259,12 @@ def select_working_output_device(
             return (idx, notice, lat_ms, host_api)
         notice = f"Speaker device '{setting}' failed playback probe; falling back to working output."
 
-    # Try default output first, then enumerate devices ordered by WASAPI -> DirectSound -> MME
+    # Try each host API's default output first (WASAPI -> DirectSound -> MME, never WDM-KS)
     try:
         devices = sd.query_devices()
-        host_names = _get_host_api_names(sd)
+        hostapis = sd.query_hostapis()
+        host_names = {idx: str(h.get("name", "")) for idx, h in enumerate(hostapis)}
+        host_def_out = {int(h.get("default_output_device", -1)) for h in hostapis}
         default_out = sd.default.device[1]
     except Exception:
         return (None, notice, 50.0, "")
@@ -272,7 +277,8 @@ def select_working_output_device(
         rank = _host_api_rank(host_api)
         if rank is None:
             continue
-        candidates.append((rank, d_idx != default_out, d_idx))
+        is_default = (d_idx == default_out) or (d_idx in host_def_out)
+        candidates.append((rank, not is_default, d_idx))
 
     candidates.sort()
     for _rank, _not_def, d_idx in candidates:

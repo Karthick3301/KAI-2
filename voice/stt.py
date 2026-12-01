@@ -18,6 +18,7 @@ _MISSING_FW_WARNED = False
 
 _GHOST_HALLUCINATIONS = frozenset({
     "thank you",
+    "thank you very much",
     "thanks for watching",
     "thank you for watching",
     "thanks for listening",
