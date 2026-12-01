@@ -1041,6 +1041,14 @@ button.topbar-btn:disabled {
   gap: 6px;
 }
 
+.voice-timing {
+  padding: 4px 10px 0;
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
 .hud-btn {
   background: rgba(var(--accent-cyan-rgb), 0.08);
   border: 1px solid var(--border-subtle);

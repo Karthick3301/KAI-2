@@ -5,8 +5,10 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from kai.paths import VOICE_TIMING_LOG_FILE
 from voice.audio import _import_sounddevice, parse_device_setting
 from voice.interfaces import (
     AudioPlayer,
@@ -16,10 +18,25 @@ from voice.interfaces import (
     WakeWordDetector,
 )
 from voice.state import VoiceState, VoiceStateMachine
+from voice.timing import TurnTimer, VoiceTimingStore
 from voice.tts import SentenceBuffer, clean_text_for_speech
 
 ConfirmHandler = Callable[[str], bool]
 TranscriptCallback = Callable[[str, str], None]  # (speaker: "user"|"assistant"|"system", text: str)
+
+
+def _audio_duration_s(audio: Any, sample_rate: int = 16000) -> float:
+    """Estimate captured audio duration in seconds without touching audio content."""
+    if audio is None or sample_rate <= 0:
+        return 0.0
+    if isinstance(audio, (bytes, bytearray)):
+        return len(audio) / (2.0 * sample_rate)
+    if isinstance(audio, str):
+        return 0.0
+    try:
+        return len(audio) / float(sample_rate)
+    except TypeError:
+        return 0.0
 
 
 class VoicePipeline:
@@ -38,6 +55,8 @@ class VoicePipeline:
         mic_device: str = "",
         on_transcript: Optional[TranscriptCallback] = None,
         confirm_handler: Optional[ConfirmHandler] = None,
+        clock: Callable[[], float] = time.perf_counter,
+        timing_log_path: str | Path = VOICE_TIMING_LOG_FILE,
     ) -> None:
         self.assistant = assistant
         self.wake_detector = wake_detector
@@ -52,6 +71,8 @@ class VoicePipeline:
         # Safety: confirm-risk tools NEVER accept spoken confirmation.
         # Only use an explicit typed/button handler if provided; otherwise fail closed.
         self.confirm_handler: ConfirmHandler = confirm_handler or (lambda _msg: False)
+        self._clock = clock
+        self.timing_store = VoiceTimingStore(log_path=timing_log_path)
 
         self._stop_loop = threading.Event()
         self._turn_cancel = threading.Event()
@@ -103,18 +124,32 @@ class VoicePipeline:
             self.state_machine.finish_speaking()
             self.wake_detector.reset()
 
-    def _speak_sentence(self, sentence: str) -> None:
+    def _speak_sentence(self, sentence: str, timer: Optional[TurnTimer] = None) -> None:
         cleaned = clean_text_for_speech(sentence)
         if not cleaned or self._speech_stop.is_set() or self.state_machine.muted:
             return
-        try:
-            self.tts.speak(cleaned, stop_event=self._speech_stop)
-            return
-        except NotImplementedError:
-            pass
+        if type(self.tts).speak is not TTSEngine.speak:
+            try:
+                if timer is not None:
+                    timer.mark_first_audio()
+                    timer.mark_playback_start()
+                self.tts.speak(cleaned, stop_event=self._speech_stop)
+                return
+            except NotImplementedError:
+                pass
         audio, sr = self.tts.synthesize(cleaned)
         if audio is not None and len(audio) > 0 and not self._speech_stop.is_set():
+            if timer is not None:
+                timer.mark_first_audio()
+                timer.mark_playback_start()
             self.player.play(audio, sr, stop_event=self._speech_stop)
+
+    def get_timing_summary(self) -> Dict[str, Any]:
+        """Return last turn and recent turns (up to 20) for API exposure."""
+        return {
+            "last_turn": self.timing_store.last_turn(),
+            "recent_turns": self.timing_store.recent_turns(),
+        }
 
     def run_turn(self, pre_captured_audio: Any = None) -> Optional[str]:
         """Run one voice interaction: record -> STT -> chat (streaming TTS) -> idle."""
@@ -136,10 +171,14 @@ class VoicePipeline:
                 self.state_machine.finish_speaking()
                 return None
 
+            timer = TurnTimer(clock=self._clock)
+            timer.mark_end_of_speech()
+
             if not self.state_machine.start_thinking():
                 return None
 
             transcript = (self.stt.transcribe(audio, language=self.language) or "").strip()
+            timer.mark_transcript()
             if not transcript or self._turn_cancel.is_set() or self.state_machine.muted:
                 self.state_machine.finish_speaking()
                 return None
@@ -164,13 +203,15 @@ class VoicePipeline:
                         break
                     if self._speech_stop.is_set() or self.state_machine.muted:
                         continue
-                    self._speak_sentence(item)
+                    self._speak_sentence(item, timer=timer)
 
             tts_thread = threading.Thread(target=_tts_worker, daemon=True, name="kai-voice-tts")
             tts_thread.start()
 
             def _on_token(piece: str) -> None:
                 nonlocal speaking_started
+                if piece:
+                    timer.mark_first_token()
                 for sent in sent_buf.feed(piece):
                     if not speaking_started and not self.state_machine.muted:
                         speaking_started = True
@@ -189,6 +230,8 @@ class VoicePipeline:
                     on_token=_on_token,
                     is_cancelled=lambda: self._turn_cancel.is_set() or self.state_machine.muted,
                 )
+                if reply:
+                    timer.mark_first_token()
             finally:
                 self.assistant.confirm = prev_confirm
                 self.assistant.desktop_confirm = prev_desktop_confirm
@@ -203,6 +246,15 @@ class VoicePipeline:
                     sentence_q.put(reply)
                 sentence_q.put(None)
                 tts_thread.join()
+
+            sample_rate = getattr(getattr(self.recorder, "vad", None), "sample_rate", 16000)
+            whisper_model = str(getattr(self.stt, "model_size", "unknown"))
+            record = timer.build_record(
+                audio_s=_audio_duration_s(audio, sample_rate=sample_rate),
+                whisper_model=whisper_model,
+            )
+            if record is not None:
+                self.timing_store.record(record)
 
             if reply:
                 self._emit_transcript("assistant", reply)

@@ -17,6 +17,7 @@ CHAT_HISTORY_FILE: Path = DATA_DIR / "chat_history.jsonl"
 MEMORY_FILE: Path = DATA_DIR / "memory.json"
 PERSONA_FILE: Path = DATA_DIR / "persona.json"
 DESKTOP_LOG_FILE: Path = LOGS_DIR / "desktop_actions.log"
+VOICE_TIMING_LOG_FILE: Path = LOGS_DIR / "voice_timing.jsonl"
 
 UI_DIR: Path = ROOT / "ui"
 WORKSPACE_DIR: Path = ROOT / "workspace"

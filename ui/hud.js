@@ -879,6 +879,22 @@
     }
     if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
 
+    const timingEl = $("voiceTimingLine");
+    if (timingEl) {
+      const lt = vs.last_turn;
+      if (speakEnabled && lt && typeof lt.total_s === "number") {
+        const stt = Number(lt.stt_s || 0).toFixed(1);
+        const llm = Number(lt.llm_first_token_s || 0).toFixed(1);
+        const tts = (Number(lt.tts_first_audio_s || 0) + Number(lt.playback_start_s || 0)).toFixed(1);
+        const total = Number(lt.total_s || 0).toFixed(1);
+        timingEl.textContent = `STT ${stt}s | LLM ${llm}s | TTS ${tts}s | total ${total}s`;
+        timingEl.hidden = false;
+      } else {
+        timingEl.textContent = "";
+        timingEl.hidden = true;
+      }
+    }
+
     if (!isBusy) {
       const mapped = String(vs.state || "idle").toUpperCase();
       if (["IDLE", "LISTENING", "THINKING", "SPEAKING", "MUTED"].includes(mapped)) setState(mapped);

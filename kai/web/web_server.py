@@ -408,6 +408,11 @@ class KaiState:
             else:
                 state_val = pipe.state.value
                 muted_val = pipe.state_machine.muted
+            timing = (
+                pipe.get_timing_summary()
+                if pipe is not None and hasattr(pipe, "get_timing_summary")
+                else {"last_turn": None, "recent_turns": []}
+            )
             return {
                 "enabled": bool(self.voice_enabled),
                 "state": state_val,
@@ -417,6 +422,8 @@ class KaiState:
                 "speaker_device": str(getattr(cfg, "speaker_device", "")),
                 "tts_engine": str(getattr(cfg, "tts_engine", "piper")),
                 "wake_model": str(getattr(cfg, "wake_model", "hey_jarvis")),
+                "last_turn": timing.get("last_turn"),
+                "recent_turns": timing.get("recent_turns", []),
             }
 
     def control_voice(self, data: Dict[str, Any]) -> Dict[str, Any]:
