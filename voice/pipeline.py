@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from kai.paths import VOICE_TIMING_LOG_FILE
-from voice.audio import _import_sounddevice, parse_device_setting
+from voice.audio import _import_sounddevice, audio_peak, parse_device_setting
 from voice.interfaces import (
     AudioPlayer,
     AudioRecorder,
@@ -79,6 +79,8 @@ class VoicePipeline:
         self._speech_stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._turn_lock = threading.Lock()
+        self._low_mic_streak: int = 0
+        self._low_mic_warned: bool = False
 
     @property
     def state(self) -> VoiceState:
@@ -171,6 +173,18 @@ class VoicePipeline:
                 self.state_machine.finish_speaking()
                 return None
 
+            peak = audio_peak(audio)
+            if 0.0 < peak < 0.03:
+                self._low_mic_streak += 1
+                if self._low_mic_streak >= 3 and not self._low_mic_warned:
+                    self._low_mic_warned = True
+                    self._emit_transcript(
+                        "system",
+                        "Microphone input level is consistently very low — check your mic gain or selected device.",
+                    )
+            elif peak >= 0.03:
+                self._low_mic_streak = 0
+
             timer = TurnTimer(clock=self._clock)
             timer.mark_end_of_speech()
 
@@ -262,6 +276,19 @@ class VoicePipeline:
             self.wake_detector.reset()
             return reply
 
+    def preload(self) -> None:
+        """Load STT model and calibrate ambient VAD in the background before listening."""
+        self.state_machine.start_loading()
+        try:
+            preload_fn = getattr(self.stt, "preload", None)
+            if callable(preload_fn):
+                preload_fn()
+            calibrate_fn = getattr(self.recorder, "calibrate", None)
+            if callable(calibrate_fn):
+                calibrate_fn(0.7)
+        finally:
+            self.state_machine.finish_loading()
+
     def start(self) -> bool:
         """Start the continuous wake-word background loop using sounddevice."""
         if self._thread is not None and self._thread.is_alive():
@@ -271,8 +298,15 @@ class VoicePipeline:
             return False
 
         self._stop_loop.clear()
+        needs_preload = bool(
+            callable(getattr(self.stt, "needs_preload", None)) and self.stt.needs_preload()
+        )
+        if needs_preload:
+            self.state_machine.start_loading()
 
         def _loop() -> None:
+            if needs_preload and not self._stop_loop.is_set():
+                self.preload()
             chunk_samples = 1280  # 80ms @ 16kHz (standard openWakeWord frame)
             while not self._stop_loop.is_set():
                 if not self.state_machine.can_listen():

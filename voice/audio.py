@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from collections import deque
-from typing import Any, Deque, Dict, Iterable, List, Optional, Union
+from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Union
 
 from voice.interfaces import AudioRecorder
 
@@ -75,19 +76,68 @@ def compute_rms(frame: Any) -> float:
         return math.sqrt(sq / len(frame))
 
 
+def audio_peak(frame: Any) -> float:
+    """Return peak absolute amplitude normalized to [0.0, 1.0]."""
+    if frame is None or isinstance(frame, (str, bytes, bytearray)):
+        return 0.0
+    try:
+        import numpy as np
+        arr = np.asarray(frame)
+        if arr.size == 0 or arr.dtype.kind in ("U", "S", "O"):
+            return 0.0
+        if np.issubdtype(arr.dtype, np.integer):
+            arr = arr.astype(np.float32) / 32768.0
+        else:
+            arr = arr.astype(np.float32, copy=False)
+        return float(np.max(np.abs(arr)))
+    except ImportError:
+        if not frame:
+            return 0.0
+        return max(abs(float(x)) for x in frame)
+
+
+def normalize_quiet_audio(
+    audio: Any,
+    *,
+    quiet_peak_threshold: float = 0.08,
+    target_peak: float = 0.5,
+    max_gain: float = 12.0,
+) -> Any:
+    """Peak-normalize very quiet audio clips with a safe gain cap."""
+    import numpy as np
+
+    arr = np.asarray(audio)
+    if arr.size == 0:
+        return arr
+    if np.issubdtype(arr.dtype, np.integer):
+        arr = arr.astype(np.float32) / 32768.0
+    else:
+        arr = arr.astype(np.float32, copy=False).reshape(-1)
+
+    peak = float(np.max(np.abs(arr)))
+    if 0.0 < peak < quiet_peak_threshold:
+        gain = min(max_gain, target_peak / peak)
+        return np.clip(arr * gain, -1.0, 1.0).astype(np.float32)
+    return arr
+
+
 class EnergyVAD:
-    """Energy-based Voice Activity Detector with pre-roll, min-speech, silence, and max-length rules."""
+    """Energy-based Voice Activity Detector with ambient calibration, pre-roll, silence, and max-length rules."""
 
     def __init__(
         self,
         sample_rate: int = 16000,
         frame_ms: int = 30,
         energy_threshold: float = 0.015,
-        silence_duration_s: float = 1.2,
+        silence_duration_s: float = 0.9,
         max_duration_s: float = 15.0,
         min_speech_s: float = 0.3,
         pre_speech_timeout_s: float = 6.0,
         pre_roll_s: float = 0.3,
+        sensitivity: float = 2.5,
+        min_floor: float = 0.008,
+        recalibrate_idle_s: float = 300.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.sample_rate = sample_rate
         self.frame_ms = frame_ms
@@ -99,6 +149,30 @@ class EnergyVAD:
         self.min_speech_s = min_speech_s
         self.pre_speech_timeout_s = pre_speech_timeout_s
         self.pre_roll_frames = max(1, int(pre_roll_s / self.frame_s))
+        self.sensitivity = max(1.1, float(sensitivity))
+        self.min_floor = max(0.001, float(min_floor))
+        self.recalibrate_idle_s = max(10.0, float(recalibrate_idle_s))
+        self._clock = clock
+        self.ambient_rms: Optional[float] = None
+        self._last_calibrated_at: Optional[float] = None
+
+    def needs_recalibration(self) -> bool:
+        if self._last_calibrated_at is None:
+            return True
+        return (self._clock() - self._last_calibrated_at) >= self.recalibrate_idle_s
+
+    def calibrate_from_frames(self, frames: Iterable[Any]) -> float:
+        """Measure ambient RMS across frames and set energy_threshold = max(floor, noise * sensitivity)."""
+        rms_values = sorted(compute_rms(f) for f in frames)
+        if not rms_values:
+            noise_rms = 0.0
+        else:
+            mid = len(rms_values) // 2
+            noise_rms = rms_values[mid]
+        self.ambient_rms = noise_rms
+        self.energy_threshold = max(self.min_floor, noise_rms * self.sensitivity)
+        self._last_calibrated_at = self._clock()
+        return self.energy_threshold
 
     def process_frames(
         self,
@@ -167,10 +241,36 @@ class SoundDeviceRecorder(AudioRecorder):
         self.device = parse_device_setting(device)
         self.vad = vad or EnergyVAD()
 
+    def calibrate(self, duration_s: float = 0.7) -> Optional[float]:
+        """Sample ambient microphone noise for ~0.7s and calibrate VAD threshold."""
+        sd = _import_sounddevice()
+        if sd is None:
+            return None
+        num_frames = max(1, int(duration_s / self.vad.frame_s))
+        frames: List[Any] = []
+        try:
+            with sd.InputStream(
+                samplerate=self.vad.sample_rate,
+                channels=1,
+                dtype="float32",
+                blocksize=self.vad.frame_samples,
+                device=self.device,
+            ) as stream:
+                for _ in range(num_frames):
+                    data, _overflow = stream.read(self.vad.frame_samples)
+                    frames.append(data[:, 0].copy())
+            return self.vad.calibrate_from_frames(frames)
+        except Exception as exc:
+            print(f"[Voice] Calibration error: {exc}")
+            return None
+
     def record_utterance(self, stop_event: Optional[threading.Event] = None) -> Optional[Any]:
         sd = _import_sounddevice()
         if sd is None:
             return None
+
+        if self.vad.needs_recalibration():
+            self.calibrate(duration_s=0.7)
 
         import queue
         audio_q: queue.Queue[Any] = queue.Queue()

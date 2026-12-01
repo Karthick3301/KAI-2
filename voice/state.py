@@ -9,6 +9,7 @@ from typing import Callable, Optional
 
 class VoiceState(str, Enum):
     IDLE = "idle"
+    LOADING = "loading"
     LISTENING = "listening"
     THINKING = "thinking"
     SPEAKING = "speaking"
@@ -65,7 +66,7 @@ class VoiceStateMachine:
     def can_listen(self) -> bool:
         """Return True if microphone / wake word listening is permitted right now."""
         with self._lock:
-            if self._state == VoiceState.MUTED:
+            if self._state in (VoiceState.MUTED, VoiceState.LOADING):
                 return False
             if self._state == VoiceState.SPEAKING and not self._barge_in:
                 return False
@@ -105,6 +106,21 @@ class VoiceStateMachine:
             if self._state == VoiceState.MUTED:
                 return VoiceState.MUTED
             return self._set_state(VoiceState.IDLE)
+
+    def start_loading(self) -> bool:
+        with self._lock:
+            if self._state == VoiceState.MUTED:
+                return False
+            self._set_state(VoiceState.LOADING)
+            return True
+
+    def finish_loading(self) -> VoiceState:
+        with self._lock:
+            if self._state == VoiceState.MUTED:
+                return VoiceState.MUTED
+            if self._state == VoiceState.LOADING:
+                return self._set_state(VoiceState.IDLE)
+            return self._state
 
     def mute(self) -> VoiceState:
         """Immediately mute from any state."""

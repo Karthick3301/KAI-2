@@ -162,6 +162,10 @@ class AppConfig:
     wake_sensitivity: float = 0.5
     whisper_model: str = "base"
     whisper_language: str = "en"
+    whisper_beam_size: int = 5
+    whisper_prompt: str = "KAI, Karthick, HUD, Ollama, Antigravity"
+    vad_sensitivity: float = 2.5
+    vad_silence_ms: int = 900
     tts_engine: str = "piper"
     tts_voice: str = ""
     mic_device: str = ""
@@ -220,6 +224,12 @@ class Config:
             wake_sensitivity=max(0.0, min(1.0, env_float("WAKE_SENSITIVITY", 0.5))),
             whisper_model=(os.getenv("WHISPER_MODEL", "base").strip().lower() or "base"),
             whisper_language=(os.getenv("WHISPER_LANGUAGE", "en").strip() or "en"),
+            whisper_beam_size=max(1, min(10, env_int("WHISPER_BEAM_SIZE", 5))),
+            whisper_prompt=os.getenv(
+                "WHISPER_PROMPT", "KAI, Karthick, HUD, Ollama, Antigravity"
+            ).strip(),
+            vad_sensitivity=max(1.1, min(10.0, env_float("VAD_SENSITIVITY", 2.5))),
+            vad_silence_ms=max(200, min(5000, env_int("VAD_SILENCE_MS", 900))),
             tts_engine=(os.getenv("TTS_ENGINE", "piper").strip().lower() or "piper"),
             tts_voice=os.getenv("TTS_VOICE", "").strip(),
             mic_device=os.getenv("MIC_DEVICE", "").strip(),

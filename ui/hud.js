@@ -897,7 +897,7 @@
 
     if (!isBusy) {
       const mapped = String(vs.state || "idle").toUpperCase();
-      if (["IDLE", "LISTENING", "THINKING", "SPEAKING", "MUTED"].includes(mapped)) setState(mapped);
+      if (["IDLE", "LOADING", "LISTENING", "THINKING", "SPEAKING", "MUTED"].includes(mapped)) setState(mapped);
       if ($("stopBtn")) $("stopBtn").disabled = vs.state !== "speaking";
     }
   }

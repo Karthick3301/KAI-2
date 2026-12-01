@@ -360,15 +360,28 @@ class KaiState:
             wake_sens = float(getattr(cfg, "wake_sensitivity", 0.5))
             whisper_model = getattr(cfg, "whisper_model", "base")
             whisper_lang = getattr(cfg, "whisper_language", "en")
+            whisper_beam_size = int(getattr(cfg, "whisper_beam_size", 5))
+            whisper_prompt = str(getattr(cfg, "whisper_prompt", "KAI, Karthick, HUD, Ollama, Antigravity"))
+            vad_sensitivity = float(getattr(cfg, "vad_sensitivity", 2.5))
+            vad_silence_ms = int(getattr(cfg, "vad_silence_ms", 900))
             tts_engine_name = getattr(cfg, "tts_engine", "piper")
             tts_voice = getattr(cfg, "tts_voice", "")
             mic_dev = getattr(cfg, "mic_device", "")
             spk_dev = getattr(cfg, "speaker_device", "")
             barge_in = bool(getattr(cfg, "barge_in", False))
 
-            stt = FasterWhisperSTT(model_size=whisper_model, language=whisper_lang)
+            stt = FasterWhisperSTT(
+                model_size=whisper_model,
+                language=whisper_lang,
+                beam_size=whisper_beam_size,
+                initial_prompt=whisper_prompt,
+            )
             wake = create_wake_detector(wake_model, sensitivity=wake_sens, stt_engine=stt)
-            recorder = SoundDeviceRecorder(device=mic_dev, vad=EnergyVAD())
+            vad = EnergyVAD(
+                silence_duration_s=vad_silence_ms / 1000.0,
+                sensitivity=vad_sensitivity,
+            )
+            recorder = SoundDeviceRecorder(device=mic_dev, vad=vad)
             tts = create_tts_engine(tts_engine_name, voice=tts_voice)
             player = SoundDevicePlayer(device=spk_dev)
             sm = VoiceStateMachine(barge_in=barge_in)
