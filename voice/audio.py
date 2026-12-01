@@ -504,9 +504,6 @@ class SoundDeviceRecorder(AudioRecorder):
         if sd is None:
             return None
 
-        if self.vad.needs_recalibration():
-            self.calibrate(duration_s=0.7)
-
         import queue
         audio_q: queue.Queue[Any] = queue.Queue()
 

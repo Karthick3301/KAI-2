@@ -538,6 +538,15 @@ class SoundDevicePlayer(AudioPlayer):
                     stream.write(block)
             except Exception as exc:
                 print(f"[Voice] Playback error: {exc}")
+                with self._stream_lock:
+                    if self._stream is not None:
+                        try:
+                            self._stream.close()
+                        except Exception:
+                            pass
+                        self._stream = None
+                        self._stream_rate = None
+                        self._probed = False
             finally:
                 if done_event is not None:
                     done_event.set()
@@ -567,6 +576,7 @@ class SoundDevicePlayer(AudioPlayer):
                     pass
                 self._stream = None
                 self._stream_rate = None
+            self._probed = False
 
     def play(
         self,

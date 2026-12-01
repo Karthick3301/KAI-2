@@ -443,6 +443,7 @@ class KaiState:
                 "state": state_val,
                 "muted": muted_val,
                 "barge_in": bool(getattr(cfg, "barge_in", False)),
+                "ptt_mode": bool(getattr(pipe, "ptt_mode", False)) if pipe is not None else False,
                 "mic_device": str(getattr(cfg, "mic_device", "")),
                 "speaker_device": str(getattr(cfg, "speaker_device", "")),
                 "tts_engine": str(getattr(cfg, "tts_engine", "piper")),
@@ -472,7 +473,7 @@ class KaiState:
             return self.get_voice_state()
 
         if action == "set_settings":
-            only_barge_in = set(data.keys()) <= {"action", "barge_in"}
+            live_only = set(data.keys()) <= {"action", "barge_in", "ptt_mode"}
             if cfg is not None:
                 if "tts_engine" in data and str(data["tts_engine"]).strip().lower() in ("piper", "edge", "legacy"):
                     cfg.tts_engine = str(data["tts_engine"]).strip().lower()
@@ -484,8 +485,11 @@ class KaiState:
                     cfg.barge_in = bool(data["barge_in"])
             with self._voice_lock:
                 if self.voice_pipeline is not None:
-                    if only_barge_in and "barge_in" in data:
-                        self.voice_pipeline.state_machine.barge_in = bool(data["barge_in"])
+                    if live_only:
+                        if "barge_in" in data:
+                            self.voice_pipeline.state_machine.barge_in = bool(data["barge_in"])
+                        if "ptt_mode" in data:
+                            self.voice_pipeline.ptt_mode = bool(data["ptt_mode"])
                     else:
                         was_running = self.voice_enabled
                         self.voice_pipeline.stop()
@@ -533,9 +537,10 @@ class KaiState:
                     cfg.voice_enabled = True
             pipe = self._ensure_voice_pipeline()
             pipe.unmute()
-            if getattr(pipe, "_thread", None) is not None and pipe._thread.is_alive():
-                if hasattr(pipe, "trigger_listen_once"):
-                    pipe.trigger_listen_once()
+            if getattr(pipe, "_thread", None) is None or not pipe._thread.is_alive():
+                pipe.start()
+            if hasattr(pipe, "trigger_listen_once"):
+                pipe.trigger_listen_once()
             elif pipe.state_machine.can_listen():
                 threading.Thread(target=pipe.run_turn, daemon=True, name="kai-voice-once").start()
             return self.get_voice_state()

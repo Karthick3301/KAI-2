@@ -59,6 +59,7 @@ class VoicePipeline:
         timing_log_path: str | Path = VOICE_TIMING_LOG_FILE,
         echo_tail_ms: Optional[int] = None,
         sleep_fn: Callable[[float], None] = time.sleep,
+        ptt_mode: bool = False,
     ) -> None:
         self.assistant = assistant
         self.wake_detector = wake_detector
@@ -77,6 +78,7 @@ class VoicePipeline:
         self.timing_store = VoiceTimingStore(log_path=timing_log_path)
         self.echo_tail_ms = echo_tail_ms
         self._sleep = sleep_fn
+        self.ptt_mode = bool(ptt_mode)
 
         self._stop_loop = threading.Event()
         self._turn_cancel = threading.Event()
@@ -424,29 +426,38 @@ class VoicePipeline:
                 if not self.state_machine.can_listen():
                     time.sleep(0.1)
                     continue
-                try:
-                    mic_dev = getattr(self.recorder, "device", self.mic_device)
-                    with sd.InputStream(
-                        samplerate=16000,
-                        channels=1,
-                        dtype="int16",
-                        blocksize=chunk_samples,
-                        device=mic_dev,
-                    ) as stream:
-                        while not self._stop_loop.is_set() and self.state_machine.can_listen():
-                            if self._manual_trigger.is_set():
-                                break
-                            data, _overflow = stream.read(chunk_samples)
-                            if self._manual_trigger.is_set() or self.wake_detector.detect(data[:, 0]):
-                                break
-                except Exception as exc:
-                    print(f"[Voice] Wake stream error: {exc}")
-                    time.sleep(0.5)
-                    continue
+                if self.ptt_mode:
+                    self._manual_trigger.wait(timeout=0.2)
+                else:
+                    try:
+                        mic_dev = getattr(self.recorder, "device", self.mic_device)
+                        with sd.InputStream(
+                            samplerate=16000,
+                            channels=1,
+                            dtype="int16",
+                            blocksize=chunk_samples,
+                            device=mic_dev,
+                        ) as stream:
+                            while (
+                                not self._stop_loop.is_set()
+                                and self.state_machine.can_listen()
+                                and not self.ptt_mode
+                            ):
+                                if self._manual_trigger.is_set():
+                                    break
+                                data, _overflow = stream.read(chunk_samples)
+                                if self._manual_trigger.is_set() or self.wake_detector.detect(data[:, 0]):
+                                    break
+                    except Exception as exc:
+                        print(f"[Voice] Wake stream error: {exc}")
+                        time.sleep(0.5)
+                        continue
 
                 manual = self._manual_trigger.is_set()
                 if manual:
                     self._manual_trigger.clear()
+                if self.ptt_mode and not manual:
+                    continue
                 if not self._stop_loop.is_set() and self.state_machine.can_listen():
                     self.run_turn()
                     while (

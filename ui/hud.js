@@ -877,6 +877,10 @@
       wakeWordOn = Boolean(vs.enabled && !pttMode);
       $("wakeWordState").textContent = wakeWordOn ? "ON" : "OFF";
     }
+    if (typeof vs.ptt_mode === "boolean") {
+      pttMode = vs.ptt_mode;
+      localStorage.setItem("kai-hud-ptt", pttMode ? "on" : "off");
+    }
     if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
     if ($("bargeInState")) $("bargeInState").textContent = vs.barge_in ? "ON" : "OFF";
 
@@ -1104,6 +1108,7 @@
       pttMode = !pttMode;
       localStorage.setItem("kai-hud-ptt", pttMode ? "on" : "off");
       if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
+      sendVoiceAction({ action: "set_settings", ptt_mode: pttMode });
       appendMessage("SYSTEM", `Push-to-talk ${pttMode ? "enabled (use MIC button)" : "disabled"}.`);
       closeAllMenus();
     };

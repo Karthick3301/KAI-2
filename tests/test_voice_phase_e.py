@@ -233,6 +233,56 @@ class FailClosedAndWarmupPipelineTests(unittest.TestCase):
             self.assertTrue(res["barge_in"])
             self.assertTrue(pipe.state_machine.barge_in)
 
+            res2 = st.control_voice({"action": "set_settings", "ptt_mode": True})
+            self.assertTrue(res2["ptt_mode"])
+            self.assertTrue(pipe.ptt_mode)
+
+    def test_sound_device_player_recovers_after_write_error(self):
+        from voice.tts import SoundDevicePlayer
+
+        opened = []
+
+        class _FlakyStream:
+            def __init__(self, fail_once=False):
+                self.fail_once = fail_once
+                self.closed = False
+                self.written = 0
+
+            def start(self):
+                pass
+
+            def write(self, data):
+                if self.fail_once:
+                    self.fail_once = False
+                    raise RuntimeError("PortAudio device lost")
+                self.written += 1
+
+            def stop(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        class _FakeSD:
+            def OutputStream(self, samplerate, channels, dtype, device=None):
+                s = _FlakyStream(fail_once=(len(opened) == 0))
+                opened.append(s)
+                return s
+
+            def query_devices(self, device=None, kind=None):
+                return {"default_samplerate": 22050}
+
+        player = SoundDevicePlayer()
+        with mock.patch("voice.tts._import_sounddevice", return_value=_FakeSD()):
+            pcm = np.full(2205, 1000, dtype=np.int16)
+            player.play(pcm, 22050)  # first stream fails and resets
+            player.play(pcm, 22050)  # second play re-opens stream and succeeds
+            player.close()
+
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(opened[0].closed)
+        self.assertGreaterEqual(opened[1].written, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

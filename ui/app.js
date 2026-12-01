@@ -1597,6 +1597,7 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
           if (n.type === "voice_transcript") {
             if (!firstPoll) {
               if (n.role === "user") addUser(n.text);
+              else if (n.role === "system") addNote(n.text);
               else addAssistant(n.text);
             }
             continue;
