@@ -472,6 +472,7 @@ class KaiState:
             return self.get_voice_state()
 
         if action == "set_settings":
+            only_barge_in = set(data.keys()) <= {"action", "barge_in"}
             if cfg is not None:
                 if "tts_engine" in data and str(data["tts_engine"]).strip().lower() in ("piper", "edge", "legacy"):
                     cfg.tts_engine = str(data["tts_engine"]).strip().lower()
@@ -479,13 +480,18 @@ class KaiState:
                     cfg.tts_voice = str(data["tts_voice"] or "").strip()
                 if "wake_model" in data and str(data["wake_model"]).strip():
                     cfg.wake_model = str(data["wake_model"]).strip()
+                if "barge_in" in data:
+                    cfg.barge_in = bool(data["barge_in"])
             with self._voice_lock:
                 if self.voice_pipeline is not None:
-                    was_running = self.voice_enabled
-                    self.voice_pipeline.stop()
-                    self.voice_pipeline = None
-                    if was_running:
-                        self._ensure_voice_pipeline().start()
+                    if only_barge_in and "barge_in" in data:
+                        self.voice_pipeline.state_machine.barge_in = bool(data["barge_in"])
+                    else:
+                        was_running = self.voice_enabled
+                        self.voice_pipeline.stop()
+                        self.voice_pipeline = None
+                        if was_running:
+                            self._ensure_voice_pipeline().start()
             return self.get_voice_state()
 
         if action in ("enable", "disable", "toggle"):

@@ -8,12 +8,13 @@ import asyncio
 import queue
 import re
 import threading
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from kai.paths import MODELS_DIR
-from voice.audio import _import_sounddevice, parse_device_setting, select_working_output_device
+from voice.audio import _import_sounddevice, compute_rms, parse_device_setting, select_working_output_device
 from voice.interfaces import AudioPlayer, TTSEngine
 
 DEFAULT_PIPER_VOICE = "en_US-lessac-medium"
@@ -445,6 +446,16 @@ class SoundDevicePlayer(AudioPlayer):
         self._stream: Any = None
         self._stream_rate: Optional[int] = None
         self._worker: Optional[threading.Thread] = None
+        self._recent_rms: float = 0.0
+        self._recent_rms_ts: float = 0.0
+
+    @property
+    def recent_playback_rms(self) -> float:
+        if self._recent_rms <= 0.0:
+            return 0.0
+        if (time.monotonic() - self._recent_rms_ts) > 0.35:
+            return 0.0
+        return self._recent_rms
 
     def _clear_queue(self) -> None:
         while True:
@@ -522,6 +533,8 @@ class SoundDevicePlayer(AudioPlayer):
                 with self._stream_lock:
                     stream = self._stream
                 if stream is not None:
+                    self._recent_rms = compute_rms(block)
+                    self._recent_rms_ts = time.monotonic()
                     stream.write(block)
             except Exception as exc:
                 print(f"[Voice] Playback error: {exc}")
@@ -532,6 +545,7 @@ class SoundDevicePlayer(AudioPlayer):
 
     def stop(self) -> None:
         self._stop_flag.set()
+        self._recent_rms = 0.0
         self._clear_queue()
 
     def close(self) -> None:

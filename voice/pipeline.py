@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from kai.paths import VOICE_TIMING_LOG_FILE
-from voice.audio import _import_sounddevice, audio_peak, parse_device_setting
+from voice.audio import _import_sounddevice, audio_peak, compute_rms, parse_device_setting
 from voice.interfaces import (
     AudioPlayer,
     AudioRecorder,
@@ -85,6 +85,9 @@ class VoicePipeline:
         self._turn_lock = threading.Lock()
         self._low_mic_streak: int = 0
         self._low_mic_warned: bool = False
+        self.barge_in_margin: float = 2.0
+        self.barge_in_frames: int = 3
+        self._barge_in_triggered: bool = False
 
     @property
     def state(self) -> VoiceState:
@@ -166,6 +169,60 @@ class VoicePipeline:
                 timer.mark_playback_start()
             self.player.play(audio, sr, stop_event=self._speech_stop)
 
+    def should_barge_in(self, mic_rms: float) -> bool:
+        """Return True when mic RMS exceeds both VAD floor and recent playback RMS by a margin."""
+        vad_thresh = float(getattr(getattr(self.recorder, "vad", None), "energy_threshold", 0.015) or 0.015)
+        playback_rms = float(getattr(self.player, "recent_playback_rms", 0.0) or 0.0)
+        required = max(vad_thresh, playback_rms * self.barge_in_margin)
+        return float(mic_rms) >= required
+
+    def process_barge_in_frames(self, frames: Any, stop_event: Optional[threading.Event] = None) -> bool:
+        """Monitor frames for sustained speech louder than playback; triggers stop_speaking() on hit."""
+        consec = 0
+        for frame in frames:
+            if stop_event is not None and stop_event.is_set():
+                return False
+            if self.should_barge_in(compute_rms(frame)):
+                consec += 1
+                if consec >= self.barge_in_frames:
+                    self._barge_in_triggered = True
+                    self.stop_speaking()
+                    return True
+            else:
+                consec = 0
+        return False
+
+    def _start_barge_in_monitor(self, monitor_stop: threading.Event) -> Optional[threading.Thread]:
+        if not self.state_machine.barge_in:
+            return None
+        sd = _import_sounddevice()
+        if sd is None:
+            return None
+
+        def _monitor() -> None:
+            mic_dev = getattr(self.recorder, "device", self.mic_device)
+            frame_samples = 480  # 30ms @ 16kHz
+            try:
+                with sd.InputStream(
+                    samplerate=16000,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=frame_samples,
+                    device=mic_dev,
+                ) as stream:
+                    def _iter():
+                        while not monitor_stop.is_set() and not self._speech_stop.is_set():
+                            data, _ov = stream.read(frame_samples)
+                            yield data[:, 0]
+
+                    self.process_barge_in_frames(_iter(), stop_event=monitor_stop)
+            except Exception:
+                pass
+
+        t = threading.Thread(target=_monitor, daemon=True, name="kai-barge-in")
+        t.start()
+        return t
+
     def get_timing_summary(self) -> Dict[str, Any]:
         """Return last turn and recent turns (up to 20) for API exposure."""
         return {
@@ -241,15 +298,19 @@ class VoicePipeline:
 
             tts_thread = threading.Thread(target=_tts_worker, daemon=True, name="kai-voice-tts")
             tts_thread.start()
+            self._barge_in_triggered = False
+            barge_monitor_stop = threading.Event()
+            barge_thread: Optional[threading.Thread] = None
 
             def _on_token(piece: str) -> None:
-                nonlocal speaking_started
+                nonlocal speaking_started, barge_thread
                 if piece:
                     timer.mark_first_token()
                 for sent in sent_buf.feed(piece):
                     if not speaking_started and not self.state_machine.muted:
                         speaking_started = True
                         self.state_machine.start_speaking()
+                        barge_thread = self._start_barge_in_monitor(barge_monitor_stop)
                     sentence_q.put(sent)
 
             prev_confirm = getattr(self.assistant, "confirm", None)
@@ -281,6 +342,7 @@ class VoicePipeline:
                 if not speaking_started and (tail or reply) and not self.state_machine.muted:
                     speaking_started = True
                     self.state_machine.start_speaking()
+                    barge_thread = self._start_barge_in_monitor(barge_monitor_stop)
                 if tail:
                     for sent in tail:
                         sentence_q.put(sent)
@@ -288,6 +350,9 @@ class VoicePipeline:
                     sentence_q.put(reply)
                 sentence_q.put(None)
                 tts_thread.join()
+                barge_monitor_stop.set()
+                if barge_thread is not None and barge_thread.is_alive():
+                    barge_thread.join(timeout=0.5)
 
             sample_rate = getattr(getattr(self.recorder, "vad", None), "sample_rate", 16000)
             whisper_model = str(getattr(self.stt, "model_size", "unknown"))
@@ -300,6 +365,12 @@ class VoicePipeline:
 
             if reply:
                 self._emit_transcript("assistant", reply)
+            if self._barge_in_triggered and not self.state_machine.muted:
+                self._turn_cancel.clear()
+                self._speech_stop.clear()
+                self.state_machine.finish_speaking()
+                self.wake_detector.reset()
+                return reply
             if speaking_started:
                 self._apply_echo_tail()
             self.state_machine.finish_speaking()
@@ -368,6 +439,13 @@ class VoicePipeline:
 
                 if not self._stop_loop.is_set() and self.state_machine.can_listen():
                     self.run_turn()
+                    while (
+                        self._barge_in_triggered
+                        and not self._stop_loop.is_set()
+                        and self.state_machine.can_listen()
+                    ):
+                        self._barge_in_triggered = False
+                        self.run_turn()
 
         self._thread = threading.Thread(target=_loop, daemon=True, name="kai-voice-loop")
         self._thread.start()

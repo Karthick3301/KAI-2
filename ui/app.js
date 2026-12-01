@@ -1509,6 +1509,19 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
   function renderVoiceControls(vs) {
     if (!vs) return;
     window.__kaiServerVoiceEnabled = Boolean(vs.enabled);
+    const speakBtnEl = $("speak");
+    if (window.__kaiServerVoiceEnabled) {
+      speakOn = false;
+      try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (e) {}
+      if (speakBtnEl) {
+        speakBtnEl.hidden = true;
+        speakBtnEl.setAttribute("aria-pressed", "false");
+        speakBtnEl.classList.remove("live");
+      }
+    } else if (speakBtnEl) {
+      speakBtnEl.hidden = false;
+      speakBtnEl.title = "Browser voice - online (read replies out loud)";
+    }
     if (voiceBtn) {
       voiceBtn.setAttribute("aria-pressed", String(Boolean(vs.enabled)));
       voiceBtn.textContent = vs.enabled ? "Voice on" : "Voice off";

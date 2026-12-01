@@ -878,6 +878,7 @@
       $("wakeWordState").textContent = wakeWordOn ? "ON" : "OFF";
     }
     if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
+    if ($("bargeInState")) $("bargeInState").textContent = vs.barge_in ? "ON" : "OFF";
 
     const timingEl = $("voiceTimingLine");
     if (timingEl) {
@@ -1104,6 +1105,14 @@
       localStorage.setItem("kai-hud-ptt", pttMode ? "on" : "off");
       if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
       appendMessage("SYSTEM", `Push-to-talk ${pttMode ? "enabled (use MIC button)" : "disabled"}.`);
+      closeAllMenus();
+    };
+  }
+  if ($("menuBargeInBtn")) {
+    $("menuBargeInBtn").onclick = () => {
+      const next = !Boolean(serverVoiceState.barge_in);
+      sendVoiceAction({ action: "set_settings", barge_in: next });
+      appendMessage("SYSTEM", `Barge-in ${next ? "enabled (use headphones)" : "disabled (half-duplex)"}.`);
       closeAllMenus();
     };
   }

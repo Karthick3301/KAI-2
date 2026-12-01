@@ -157,6 +157,82 @@ class FailClosedAndWarmupPipelineTests(unittest.TestCase):
         self.assertTrue(sm_on.start_listening())
         self.assertEqual(sm_on.state, VoiceState.LISTENING)
 
+    def test_barge_in_echo_rejection_and_consecutive_frame_trigger(self):
+        player = FakeAudioPlayer()
+        player.recent_playback_rms = 0.05  # margin=2.0 -> requires >= 0.10
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = VoicePipeline(
+                assistant=_make_assistant(),
+                wake_detector=FakeWakeWordDetector(),
+                recorder=FakeAudioRecorder(),
+                stt=FakeSTTEngine(),
+                tts=FakeTTSEngine(),
+                player=player,
+                state_machine=VoiceStateMachine(barge_in=True),
+                timing_log_path=os.path.join(tmp, "timing.jsonl"),
+            )
+
+        self.assertFalse(pipe.should_barge_in(0.08))  # echo-level rejected
+        self.assertTrue(pipe.should_barge_in(0.12))   # louder than playback * 2.0
+
+        quiet = np.full(480, 0.04, dtype=np.float32)
+        loud = np.full(480, 0.15, dtype=np.float32)
+        # Only 2 loud frames -> no trigger
+        self.assertFalse(pipe.process_barge_in_frames([loud, loud, quiet]))
+        self.assertFalse(pipe._barge_in_triggered)
+        # 3 consecutive loud frames -> triggers stop_speaking
+        self.assertTrue(pipe.process_barge_in_frames([quiet, loud, loud, loud]))
+        self.assertTrue(pipe._barge_in_triggered)
+        self.assertTrue(player.stopped)
+
+    def test_barge_in_stop_words_never_sent_to_llm(self):
+        called = []
+
+        class _NeverCalledAssistant:
+            def chat(self, msg, on_token=None, is_cancelled=None, voice_mode=False):
+                called.append(msg)
+                return "Should not happen"
+
+        for phrase in ("stop", "Cancel.", "quiet!", "shut up"):
+            with tempfile.TemporaryDirectory() as tmp:
+                pipe = VoicePipeline(
+                    assistant=_NeverCalledAssistant(),
+                    wake_detector=FakeWakeWordDetector(),
+                    recorder=FakeAudioRecorder([np.full(8000, 0.1, dtype=np.float32)]),
+                    stt=FakeSTTEngine([phrase]),
+                    tts=FakeTTSEngine(),
+                    player=FakeAudioPlayer(),
+                    state_machine=VoiceStateMachine(barge_in=True),
+                    timing_log_path=os.path.join(tmp, "timing.jsonl"),
+                )
+                res = pipe.run_turn()
+                self.assertEqual(res, "")
+
+        self.assertEqual(called, [])
+
+    def test_server_set_settings_toggles_barge_in_live(self):
+        from kai.web.web_server import KaiState
+
+        assistant = _make_assistant()
+        st = KaiState(assistant=assistant)
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = VoicePipeline(
+                assistant=assistant,
+                wake_detector=FakeWakeWordDetector(),
+                recorder=FakeAudioRecorder(),
+                stt=FakeSTTEngine(),
+                tts=FakeTTSEngine(),
+                player=FakeAudioPlayer(),
+                state_machine=VoiceStateMachine(barge_in=False),
+                timing_log_path=os.path.join(tmp, "timing.jsonl"),
+            )
+            st.voice_enabled = True
+            st.voice_pipeline = pipe
+            res = st.control_voice({"action": "set_settings", "barge_in": True})
+            self.assertTrue(res["barge_in"])
+            self.assertTrue(pipe.state_machine.barge_in)
+
 
 if __name__ == "__main__":
     unittest.main()
