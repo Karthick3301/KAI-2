@@ -175,6 +175,44 @@ class AutoWebSearchTests(unittest.TestCase):
         self.assertTrue(self.bot._should_auto_search("what is he doing now"))
         self.assertTrue(self.bot._should_auto_search("latest news in Chennai today"))
         self.assertTrue(self.bot._should_auto_search("who is the chief minister of Tamil Nadu"))
+        self.assertTrue(self.bot._should_auto_search("who is the CEO of Google"))
+
+    def test_should_not_auto_search_for_self_queries(self):
+        for msg in (
+            "who am i",
+            "do you know who am i",
+            "do you know about me",
+            "tell me about myself",
+            "what do you know about me",
+        ):
+            self.assertFalse(self.bot._should_auto_search(msg), msg)
+
+    def test_self_queries_do_not_search_and_include_memory_in_prompt(self):
+        import kai.core.assistant as A
+        self.bot.memory.add("Name is Karthick")
+        captured_payloads = []
+        search_calls = []
+
+        def fake_post(method, url, json=None, timeout=None, on_event=None):
+            captured_payloads.append(json)
+            resp = mock.Mock()
+            resp.raise_for_status = mock.Mock()
+            resp.json.return_value = {"message": {"role": "assistant", "content": "You are Karthick."}}
+            return resp
+
+        with mock.patch.object(tools, "_search_backend", side_effect=lambda q, n: search_calls.append(q) or []):
+            with mock.patch.object(A, "request_with_retry", side_effect=fake_post):
+                for msg in ("who am i", "do you know who am i", "do you know about me"):
+                    self.bot.chat(msg)
+
+        self.assertEqual(search_calls, [])
+        self.assertEqual(len(captured_payloads), 3)
+        sys_msg = captured_payloads[0]["messages"][0]
+        self.assertEqual(sys_msg["role"], "system")
+        self.assertIn("Name is Karthick", sys_msg["content"])
+        for payload in captured_payloads:
+            user_msgs = [m for m in payload["messages"] if m.get("role") == "user"]
+            self.assertNotIn("[Web search grounding]", user_msgs[-1]["content"])
 
     def test_should_not_auto_search_for_greetings_coding_files_or_desktop(self):
         for msg in (

@@ -70,6 +70,12 @@ _NON_SEARCH_RE = re.compile(
     r"reminder|reminders|alarm|timer|calculate)\b",
     re.IGNORECASE,
 )
+_SELF_QUERY_RE = re.compile(
+    r"\b(?:who\s+(?:am\s+i|i\s+am)|"
+    r"(?:about|know|remember)\s+(?:me|myself)|"
+    r"(?:know|remember|what\s+is|what's|tell\s+me)\s+my)\b",
+    re.IGNORECASE,
+)
 _RECENT_FACT_RE = re.compile(
     r"\b(?:now|today|currently|latest|recent|recently|this\s+(?:year|month|week)|"
     r"right\s+now|news|update|updates|current|happening|doing\s+now|2025|2026)\b",
@@ -856,7 +862,12 @@ class Assistant:
         text = " ".join((user_message or "").split()).strip()
         if not text:
             return False
-        if _URL_RE.search(text) or _GREETING_RE.match(text) or _NON_SEARCH_RE.search(text):
+        if (
+            _URL_RE.search(text)
+            or _GREETING_RE.match(text)
+            or _NON_SEARCH_RE.search(text)
+            or _SELF_QUERY_RE.search(text)
+        ):
             return False
         if _RECENT_FACT_RE.search(text):
             return True
