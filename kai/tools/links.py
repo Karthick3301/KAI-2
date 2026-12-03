@@ -145,7 +145,13 @@ class LinkFlattener:
                     self._release()
             elif self.held.count("]") and not self.held.endswith("]("):
                 if not self.held[self.held.index("]") + 1:].startswith("("):
-                    self._release()
+                    if ch == "[":
+                        out = flatten_markdown_links(self.held[:-1])
+                        self.held = "["
+                        if out:
+                            self.emit(out)
+                    else:
+                        self._release()
         # keep holding otherwise
 
     def _release(self) -> None:

@@ -528,6 +528,7 @@ function renderMemories(state) {
       delBtn.disabled = true;
       const s = await api("/api/memory", { action: "remove", index: item.originalIndex });
       if (!s.error) render(s);
+      else delBtn.disabled = false;
     };
 
     acts.append(editBtn, delBtn);
@@ -614,7 +615,7 @@ async function stream(path, body) {
             bubble = null;
             firstToken = true;
           } else if (bubble) {
-            bubble.classList.remove("typing"); bubble = null; buffer = ""; speakFlush();
+            bubble.classList.remove("typing"); bubble = null; buffer = ""; firstToken = true; speakFlush();
           }
           const step = describeStep(ev.text);
           if (step) addStep(step); else addNote(ev.text, false);
@@ -940,13 +941,17 @@ $("memClear").onclick = async () => { if (confirm("Delete all long-term memories
 
 /* ---------- JARVIS sound effects (Web Audio API) ---------- */
 let jarvisSoundOn = load("kai-sound") !== "off"; // default on
+let jarvisChimeCtx = null;
 
 function playJarvisChime(force) {
   if (!jarvisSoundOn && !force) return;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!jarvisChimeCtx || jarvisChimeCtx.state === "closed") {
+      jarvisChimeCtx = new AudioCtx();
+    }
+    const ctx = jarvisChimeCtx;
     if (ctx.state === "suspended") ctx.resume();
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -1005,9 +1010,11 @@ function renderModelPickers(info) {
     ? info.options
     : [{ provider: info.provider, name: info.current, label: info.current }];
 
+  let lastActiveModelVal = "";
   opts.forEach((opt) => {
     const isCur = opt.provider === info.provider && opt.name === info.current;
     const val = JSON.stringify({ provider: opt.provider, name: opt.name });
+    if (isCur) lastActiveModelVal = val;
 
     const o1 = el("option", "", opt.label || opt.name);
     o1.value = val;
@@ -1022,6 +1029,7 @@ function renderModelPickers(info) {
     }
   });
 
+  $("headerModelSelect").dataset.activeVal = lastActiveModelVal;
   const canSwitch = info.can_switch !== false && opts.length > 1;
   headerSel.disabled = !canSwitch;
   if (modalSel) modalSel.disabled = !canSwitch;
@@ -1034,18 +1042,24 @@ function renderModelPickers(info) {
 }
 
 $("headerModelSelect").onchange = async () => {
-  if (busy) return;
+  const prevVal = $("headerModelSelect").dataset.activeVal || "";
+  if (busy) {
+    if (prevVal) $("headerModelSelect").value = prevVal;
+    return;
+  }
   try {
     const target = JSON.parse($("headerModelSelect").value);
     $("headerModelSelect").disabled = true;
     const res = await api("/api/model", target);
     if (res.error) {
+      if (prevVal) $("headerModelSelect").value = prevVal;
       alert(res.error);
     } else {
       render(res);
       await loadModels();
     }
   } catch (e) {
+    if (prevVal) $("headerModelSelect").value = prevVal;
   } finally {
     $("headerModelSelect").disabled = false;
   }
@@ -1406,39 +1420,40 @@ $("vTest").onclick = () => {
   speakOn = wasOn;
 };
 try { if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = () => { if (dlg.open) fillVoices(); }; } catch (e) {}
+let serverVoiceState = { enabled: false, state: "idle", muted: false };
 (function setupMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $("mic");
-  if (!SR) {
-    btn.title = "Server mic (enable Voice on) — Browser voice - online not supported in this browser";
-    btn.onclick = async () => {
-      if (window.__kaiServerVoiceEnabled) {
-        try {
-          const res = await fetch("/api/voice", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "listen_once" }),
-          });
-          if (res.ok && window.__kaiRenderVoiceControls) window.__kaiRenderVoiceControls(await res.json());
-        } catch (e) {}
-      }
-    };
-    return;
-  }
-  btn.title = "Server mic when Voice is on; otherwise Browser voice - online (hold or click)";
-  let rec = null, finalText = "", downAt = 0, holding = false, touchEndAt = 0, listenTimer = 0;
+  if (!btn) return;
+  btn.title = "Click to talk/stop, or hold to talk and release to send.";
+  let rec = null, finalText = "", isHolding = false, suppressClick = false, listenTimer = 0, holdTimer = 0;
   function clearListenTimer() { if (listenTimer) { clearTimeout(listenTimer); listenTimer = 0; } }
+  function clearHoldTimer() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; } }
   function setLive(on, label) {
     btn.classList.toggle("live", on);
     btn.setAttribute("aria-pressed", String(on));
-    btn.title = label || (on ? "Listening... click Stop to finish" : "Hold to talk, release to send. Or click for 10s listening.");
+    btn.title = label || (on ? "Listening... click to stop" : "Click to talk/stop, or hold to talk and release to send.");
     btn.setAttribute("aria-label", label || (on ? "Stop listening" : "Speak instead of typing"));
+  }
+  async function triggerServerListenOnce() {
+    try {
+      setLive(true, "Listening (server mic)...");
+      const res = await api("/api/voice", { action: "listen_once" });
+      if (res && res.state !== "listening") setLive(false);
+    } catch (e) {
+      setLive(false);
+    }
   }
   function startRec() {
     if (busy || rec) return;
+    if (serverVoiceState.enabled || !SR) {
+      triggerServerListenOnce();
+      return;
+    }
     finalText = "";
     rec = new SR(); rec.lang = "en-US"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
-    setLive(true, "Listening...");
+    setLive(true, "Listening... click to stop");
+    let fallbackTriggered = false;
     rec.onresult = (e) => {
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -1448,41 +1463,83 @@ try { if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = 
       }
       input.value = (finalText + interim).trim(); autosize();
     };
-    rec.onerror = () => {};
+    rec.onerror = (e) => {
+      const err = e && e.error ? String(e.error) : "unknown";
+      clearListenTimer();
+      if (err === "network" || err === "audio-capture" || err === "service-not-allowed") {
+        fallbackTriggered = true;
+        try { rec.abort(); } catch (_) {}
+        rec = null;
+        triggerServerListenOnce();
+        return;
+      }
+      if (err === "not-allowed") {
+        setLive(false, "Microphone permission denied in browser");
+      }
+    };
     rec.onend = () => {
       clearListenTimer();
       const toSend = (finalText.trim() || input.value.trim());
-      rec = null; setLive(false); holding = false; input.focus();
-      if (toSend) { input.value = toSend; autosize(); send(); }
+      rec = null; isHolding = false;
+      if (!fallbackTriggered) {
+        setLive(false);
+        input.focus();
+        if (toSend) { input.value = toSend; autosize(); send(); }
+      }
     };
-    try { rec.start(); clearListenTimer(); listenTimer = setTimeout(() => { setLive(false); stopRec(); }, 10000); } catch (e) { rec = null; setLive(false); holding = false; clearListenTimer(); }
+    try {
+      rec.start();
+      clearListenTimer();
+      listenTimer = setTimeout(() => { stopRec(); }, 10000);
+    } catch (e) {
+      rec = null; setLive(false); isHolding = false; clearListenTimer();
+    }
   }
-  function stopRec() { clearListenTimer(); if (rec) { try { rec.stop(); } catch (e) { rec = null; setLive(false); holding = false; } } }
-  btn.addEventListener("mousedown", (e) => { if (window.__kaiServerVoiceEnabled || busy || rec) return; holding = true; downAt = Date.now(); startRec(); setLive(true, "Release to send"); });
-  window.addEventListener("mouseup", () => {
-    if (!holding || !rec) { holding = false; return; }
-    holding = false;
-    if (Date.now() - downAt < 300) { setLive(true, "Stop"); return; } // quick click = toggle mode
-    setLive(false); stopRec();
+  function stopRec() {
+    clearListenTimer();
+    if (rec) {
+      try { rec.stop(); } catch (e) { rec = null; setLive(false); isHolding = false; }
+    }
+  }
+  btn.addEventListener("pointerdown", () => {
+    if (busy || rec || serverVoiceState.enabled || !SR) return;
+    isHolding = false;
+    suppressClick = false;
+    clearHoldTimer();
+    holdTimer = setTimeout(() => {
+      holdTimer = 0;
+      if (!busy && !rec) {
+        isHolding = true;
+        suppressClick = true;
+        startRec();
+        if (rec) setLive(true, "Release to send");
+      }
+    }, 350);
   });
-  btn.addEventListener("mouseleave", () => { if (holding && rec && Date.now() - downAt >= 300) { holding = false; setLive(false); stopRec(); } });
-  btn.addEventListener("touchstart", (e) => { if (window.__kaiServerVoiceEnabled || busy || rec) return; holding = true; downAt = Date.now(); startRec(); setLive(true, "Release to send"); e.preventDefault(); }, { passive: false });
-  window.addEventListener("touchend", () => { if (!holding || !rec) return; holding = false; setLive(false); stopRec(); touchEndAt = Date.now(); });
-  btn.onclick = async () => {
+  window.addEventListener("pointerup", () => {
+    clearHoldTimer();
+    if (isHolding) {
+      isHolding = false;
+      stopRec();
+    }
+  });
+  window.addEventListener("pointercancel", () => {
+    clearHoldTimer();
+    if (isHolding) {
+      isHolding = false;
+      stopRec();
+    }
+  });
+  btn.addEventListener("click", () => {
     if (busy) return;
-    if (window.__kaiServerVoiceEnabled) {
-      try {
-        const res = await fetch("/api/voice", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "listen_once" }),
-        });
-        if (res.ok && window.__kaiRenderVoiceControls) window.__kaiRenderVoiceControls(await res.json());
-      } catch (e) {}
+    if (suppressClick) { suppressClick = false; return; }
+    if (serverVoiceState.enabled || !SR) {
+      triggerServerListenOnce();
       return;
     }
-    if (Date.now() - touchEndAt < 600) return; if (rec && Date.now() - downAt < 600) return; if (rec) { holding = false; setLive(false); stopRec(); } else startRec();
-  };
+    if (rec) stopRec();
+    else startRec();
+  });
 })();
 
 /* ---------- composer ---------- */
@@ -1514,41 +1571,7 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
 
   function renderVoiceControls(vs) {
     if (!vs) return;
-    window.__kaiServerVoiceEnabled = Boolean(vs.enabled);
-    const speakBtnEl = $("speak");
-    const micBtnEl = $("mic");
-    if (window.__kaiServerVoiceEnabled) {
-      speakOn = false;
-      try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (e) {}
-      if (speakBtnEl) {
-        speakBtnEl.hidden = true;
-        speakBtnEl.style.display = "none";
-        speakBtnEl.setAttribute("aria-pressed", "false");
-        speakBtnEl.classList.remove("live");
-      }
-      if (micBtnEl) {
-        const st = String(vs.state || "idle");
-        micBtnEl.classList.toggle("live", st === "listening");
-        micBtnEl.classList.toggle("speaking", st === "speaking");
-        micBtnEl.setAttribute("aria-pressed", String(st === "listening"));
-        micBtnEl.title = st === "loading"
-          ? "Loading voice model..."
-          : st === "listening"
-            ? "Listening..."
-            : st === "thinking"
-              ? "Thinking..."
-              : "Click to speak (server mic)";
-      }
-    } else {
-      if (speakBtnEl) {
-        speakBtnEl.hidden = false;
-        speakBtnEl.style.display = "";
-        speakBtnEl.title = "Browser voice - online (read replies out loud)";
-      }
-      if (micBtnEl) {
-        micBtnEl.classList.remove("live", "speaking");
-      }
-    }
+    serverVoiceState = vs;
     if (voiceBtn) {
       voiceBtn.setAttribute("aria-pressed", String(Boolean(vs.enabled)));
       voiceBtn.textContent = vs.enabled ? "Voice on" : "Voice off";
@@ -1557,9 +1580,13 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
       muteBtn.setAttribute("aria-pressed", String(Boolean(vs.muted)));
       muteBtn.textContent = vs.muted ? "Muted" : "Mute";
     }
+    const micBtn = $("mic");
+    if (micBtn && vs.enabled) {
+      const listening = vs.state === "listening";
+      micBtn.classList.toggle("live", listening);
+      micBtn.setAttribute("aria-pressed", String(listening));
+    }
   }
-
-  window.__kaiRenderVoiceControls = renderVoiceControls;
 
   async function voiceAction(action) {
     try {
@@ -1597,8 +1624,11 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
           if (n.type === "voice_transcript") {
             if (!firstPoll) {
               if (n.role === "user") addUser(n.text);
-              else if (n.role === "system") addNote(n.text);
-              else addAssistant(n.text);
+              else {
+                addAssistant(n.text);
+                markLast();
+                scrollDown(true);
+              }
             }
             continue;
           }

@@ -189,6 +189,20 @@ class MoveFileTests(BaseFileToolTestCase):
         self.assertFalse(src.exists())
         self.assertEqual(dst.read_text(encoding="utf-8"), "new content from A")
 
+    def test_move_file_overwrite_preserves_target_if_move_fails(self) -> None:
+        src = self.workspace_path / "a.txt"
+        dst = self.workspace_path / "b.txt"
+        src.write_text("new content from A", encoding="utf-8")
+        dst.write_text("important original B", encoding="utf-8")
+
+        with mock.patch("desktop.file_tools.shutil.move", side_effect=PermissionError("locked")):
+            result = move_file("a.txt", "b.txt", overwrite=True)
+
+        self.assertTrue(result.startswith("Error:"))
+        self.assertTrue(src.exists())
+        self.assertTrue(dst.exists())
+        self.assertEqual(dst.read_text(encoding="utf-8"), "important original B")
+
     def test_move_file_refuses_outside_paths(self) -> None:
         (self.workspace_path / "local.txt").write_text("test", encoding="utf-8")
         res1 = move_file("../escape.txt", "local.txt")

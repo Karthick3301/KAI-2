@@ -308,7 +308,9 @@ def _pinned_dns(host: str, addresses: List[str]):
             if family not in (socket.AF_UNSPEC, address_family):
                 continue
             results.append((address_family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port or 0)))
-        return results or original(host_name, *args, **kwargs)
+        if not results:
+            raise socket.gaierror(socket.EAI_NONAME, "No pinned address for requested address family")
+        return results
 
     with _DNS_LOCK:
         socket.getaddrinfo = pinned
@@ -763,11 +765,7 @@ def execute_tool(
     if not tool:
         return f"Tool '{tool_name}' not found"
 
-    if tool_name in DESKTOP_TOOL_NAMES:
-        from desktop import execute_desktop_tool
-        return execute_desktop_tool(tool_name, arguments, confirm_handler=confirm_handler)
-
-    if not tool.func:
+    if not tool.func and tool_name not in DESKTOP_TOOL_NAMES:
         return f"Tool {tool_name} has no function"
     try:
         cleaned = dict(arguments or {})
@@ -799,6 +797,9 @@ def execute_tool(
                         return f"Error: {name} must be true or false, but it was {value!r}."
         allowed = set(tool.parameters)
         cleaned = {key: value for key, value in cleaned.items() if key in allowed}
+        if tool_name in DESKTOP_TOOL_NAMES:
+            from desktop import execute_desktop_tool
+            return execute_desktop_tool(tool_name, cleaned, confirm_handler=confirm_handler)
         return str(tool.func(**cleaned))
     except Exception as exc:
         return f"Error: {exc}"
@@ -1006,7 +1007,9 @@ def set_reminder(
 
     # Recurring routine
     freq = (frequency or "").strip().lower()
-    if freq in ("daily", "weekday"):
+    if freq:
+        if freq not in ("daily", "weekday"):
+            return f"Error: Unsupported routine frequency '{frequency}'. Must be 'daily' or 'weekday'."
         t_str = (time or "").strip()
         if not t_str:
             return "Error: A time (HH:MM) is required for recurring routines."

@@ -131,7 +131,8 @@ def execute_desktop_tool(
 
     try:
         result = str(tool.func(**args))
-        active_logger.log(tool.name, args, tool.risk_level.value, "SUCCESS", result)
+        decision = "ERROR" if result.startswith("Error:") else "SUCCESS"
+        active_logger.log(tool.name, args, tool.risk_level.value, decision, result)
         return result
     except Exception as exc:
         err_msg = f"Error: {exc}"

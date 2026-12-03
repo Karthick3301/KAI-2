@@ -135,6 +135,7 @@ def create_server(
     host: str = DEFAULT_HOST,
     no_tools: bool = False,
     history_file: Optional[str] = None,
+    clear_history: bool = False,
 ) -> ThreadingHTTPServer:
     """Instantiate KAI's ThreadingHTTPServer with its standard configuration."""
     from kai.core.assistant import Assistant
@@ -150,6 +151,8 @@ def create_server(
         config.app_config.chat_history_file = history_file
 
     assistant = Assistant(config)
+    if clear_history:
+        assistant.clear_history()
     hfile = Path(assistant.app_config.chat_history_file)
     store = ChatStore(hfile.parent / "chats")
     return make_server(assistant, host=host, port=port, store=store, old_history_file=str(hfile))
@@ -203,6 +206,7 @@ def launch(
     no_tools: bool = False,
     history_file: Optional[str] = None,
     ui: str = "classic",
+    clear_history: bool = False,
 ) -> None:
     """Launch KAI in the specified mode ('web' or 'window') and UI ('classic' or 'hud')."""
     target_port, already_running = get_target_port(default_port=port, host=host)
@@ -211,7 +215,13 @@ def launch(
 
     server: Optional[ThreadingHTTPServer] = None
     if not already_running:
-        server = create_server(port=target_port, host=host, no_tools=no_tools, history_file=history_file)
+        server = create_server(
+            port=target_port,
+            host=host,
+            no_tools=no_tools,
+            history_file=history_file,
+            clear_history=clear_history,
+        )
         start_server_thread(server)
         print(f"Starting KAI web server at {base_url}...")
         if not wait_for_server(f"{base_url}/api/state", timeout=10.0):

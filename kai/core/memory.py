@@ -30,7 +30,8 @@ class LongTermMemory:
             if isinstance(data, list):
                 self.facts = [str(item).strip() for item in data if str(item).strip()]
             elif isinstance(data, dict):
-                self.facts = [str(item).strip() for item in data.get("facts", []) if str(item).strip()]
+                raw_facts = data.get("facts")
+                self.facts = [str(item).strip() for item in (raw_facts if isinstance(raw_facts, list) else []) if str(item).strip()]
             else:
                 self.facts = []
         except (OSError, json.JSONDecodeError):

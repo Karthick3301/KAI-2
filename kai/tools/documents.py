@@ -12,6 +12,7 @@ import json
 import math
 import re
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from xml.etree import ElementTree
@@ -60,7 +61,7 @@ def _docx_text(raw: bytes) -> str:
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             xml = archive.read("word/document.xml")
-    except (zipfile.BadZipFile, KeyError) as exc:
+    except (zipfile.BadZipFile, KeyError, RuntimeError, zlib.error) as exc:
         raise DocumentError("That does not look like a valid .docx file.") from exc
     ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     try:

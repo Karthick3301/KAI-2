@@ -120,32 +120,8 @@ class Assistant:
         self.desktop_confirm: Optional[Callable[[str], bool]] = None
         self.on_tool_activity: Optional[Callable[[str, Dict[str, Any], str], None]] = None
         self._transient_context: Optional[str] = None
-        self._voice_turn_style: Optional[str] = None
-        self._voice_turn_model: Optional[str] = None
         self._last_turn_sources: List[Dict[str, str]] = []
         self._ensure_system_message()
-
-    def _active_model_name(self) -> str:
-        return self._voice_turn_model or self.model_config.name
-
-    def warmup_voice(self) -> None:
-        """Send one tiny keep-alive request to Ollama in the background so the first voice turn is fast."""
-        if self.model_config.provider != "ollama":
-            return
-        model_name = (getattr(self.app_config, "voice_model", "") or "").strip() or self.model_config.name
-        keep_alive = getattr(self.model_config, "ollama_keep_alive", "30m") or "30m"
-        payload = {
-            "model": model_name,
-            "messages": [{"role": "user", "content": "hi"}],
-            "stream": False,
-            "keep_alive": keep_alive,
-            "options": {"num_predict": 1},
-        }
-        try:
-            url = f"{self.model_config.ollama_base_url}/api/chat"
-            request_with_retry("POST", url, json=payload, timeout=30)
-        except Exception:
-            pass
 
     def _notify_tool_activity(self, name: str, arguments: Dict[str, Any], result: str) -> None:
         if not self.on_tool_activity:
@@ -481,10 +457,9 @@ class Assistant:
 
         if self.model_config.provider == "ollama":
             payload = {
-                "model": self._active_model_name(),
+                "model": self.model_config.name,
                 "messages": ollama_messages(messages),
                 "stream": False,
-                "keep_alive": getattr(self.model_config, "ollama_keep_alive", "30m") or "30m",
                 "options": {
                     "temperature": self.model_config.temperature,
                     "num_predict": self.model_config.max_tokens,
@@ -566,44 +541,47 @@ class Assistant:
             response.encoding = "utf-8"
             content_parts: List[str] = []
             pending_calls: Dict[int, Dict[str, Any]] = {}
-            for line in response.iter_lines(decode_unicode=True):
-                if is_cancelled and is_cancelled():
+            try:
+                for line in response.iter_lines(decode_unicode=True):
+                    if is_cancelled and is_cancelled():
+                        break
+                    if not line:
+                        continue
+                    if line.startswith("data: "):
+                        data = line[6:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                        piece = delta.get("content") or ""
+                        if piece:
+                            content_parts.append(piece)
+                            if on_token:
+                                on_token(piece)
+                        for call_delta in delta.get("tool_calls") or []:
+                            slot = pending_calls.setdefault(
+                                call_delta.get("index", 0),
+                                {"id": "", "name": "", "arguments": ""},
+                            )
+                            if call_delta.get("id"):
+                                slot["id"] = call_delta["id"]
+                            function = call_delta.get("function") or {}
+                            if function.get("name"):
+                                slot["name"] += function["name"]
+                            args_piece = function.get("arguments")
+                            if isinstance(args_piece, dict):
+                                slot["arguments"] = json.dumps(args_piece)
+                            elif args_piece:
+                                slot["arguments"] += args_piece
+            finally:
+                if hasattr(response, "close"):
                     try:
                         response.close()
                     except Exception:
                         pass
-                    break
-                if not line:
-                    continue
-                if line.startswith("data: "):
-                    data = line[6:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
-                    piece = delta.get("content") or ""
-                    if piece:
-                        content_parts.append(piece)
-                        if on_token:
-                            on_token(piece)
-                    for call_delta in delta.get("tool_calls") or []:
-                        slot = pending_calls.setdefault(
-                            call_delta.get("index", 0),
-                            {"id": "", "name": "", "arguments": ""},
-                        )
-                        if call_delta.get("id"):
-                            slot["id"] = call_delta["id"]
-                        function = call_delta.get("function") or {}
-                        if function.get("name"):
-                            slot["name"] += function["name"]
-                        args_piece = function.get("arguments")
-                        if isinstance(args_piece, dict):
-                            slot["arguments"] = json.dumps(args_piece)
-                        elif args_piece:
-                            slot["arguments"] += args_piece
             text = "".join(content_parts)
             mistral_calls = [
                 {
@@ -617,10 +595,9 @@ class Assistant:
 
         if self.model_config.provider == "ollama":
             payload = {
-                "model": self._active_model_name(),
+                "model": self.model_config.name,
                 "messages": ollama_messages(messages),
                 "stream": True,
-                "keep_alive": getattr(self.model_config, "ollama_keep_alive", "30m") or "30m",
                 "options": {
                     "temperature": self.model_config.temperature,
                     "num_predict": self.model_config.max_tokens,
@@ -635,26 +612,29 @@ class Assistant:
             response.encoding = "utf-8"
             content_parts = []
             ollama_calls: List[Dict[str, Any]] = []
-            for line in response.iter_lines(decode_unicode=True):
-                if is_cancelled and is_cancelled():
+            try:
+                for line in response.iter_lines(decode_unicode=True):
+                    if is_cancelled and is_cancelled():
+                        break
+                    if not line:
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    chunk_message = chunk.get("message") or {}
+                    piece = chunk_message.get("content") or ""
+                    if piece:
+                        content_parts.append(piece)
+                        if on_token:
+                            on_token(piece)
+                    ollama_calls.extend(chunk_message.get("tool_calls") or [])
+            finally:
+                if hasattr(response, "close"):
                     try:
                         response.close()
                     except Exception:
                         pass
-                    break
-                if not line:
-                    continue
-                try:
-                    chunk = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                chunk_message = chunk.get("message") or {}
-                piece = chunk_message.get("content") or ""
-                if piece:
-                    content_parts.append(piece)
-                    if on_token:
-                        on_token(piece)
-                ollama_calls.extend(chunk_message.get("tool_calls") or [])
             text = "".join(content_parts)
             return {"choices": [{"message": {"role": "assistant", "content": text, "tool_calls": ollama_calls}}]}
 
@@ -689,47 +669,50 @@ class Assistant:
             text_pieces: List[str] = []
             tool_calls: List[Dict[str, Any]] = []
             thought_signature: Optional[str] = None
-            for line in response.iter_lines(decode_unicode=True):
-                if is_cancelled and is_cancelled():
+            try:
+                for line in response.iter_lines(decode_unicode=True):
+                    if is_cancelled and is_cancelled():
+                        break
+                    if not line or not line.startswith("data: "):
+                        continue
+                    data = line[6:].strip()
+                    if not data or data == "[DONE]":
+                        continue
+                    try:
+                        chunk = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    candidates = chunk.get("candidates") or []
+                    if not candidates:
+                        continue
+                    parts = (candidates[0].get("content") or {}).get("parts") or []
+                    for part in parts:
+                        if part.get("thoughtSignature"):
+                            thought_signature = part["thoughtSignature"]
+                        if "text" in part and part["text"]:
+                            text_pieces.append(part["text"])
+                            if on_token:
+                                on_token(part["text"])
+                        if "functionCall" in part:
+                            call = part["functionCall"] or {}
+                            tool_call: Dict[str, Any] = {
+                                "id": call.get("id") or f"call_{uuid.uuid4().hex[:12]}",
+                                "type": "function",
+                                "function": {
+                                    "name": call.get("name", ""),
+                                    "arguments": json.dumps(call.get("args") or {}),
+                                },
+                            }
+                            signature = part.get("thoughtSignature") or thought_signature
+                            if signature:
+                                tool_call["gemini_thought_signature"] = signature
+                            tool_calls.append(tool_call)
+            finally:
+                if hasattr(response, "close"):
                     try:
                         response.close()
                     except Exception:
                         pass
-                    break
-                if not line or not line.startswith("data: "):
-                    continue
-                data = line[6:].strip()
-                if not data or data == "[DONE]":
-                    continue
-                try:
-                    chunk = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                candidates = chunk.get("candidates") or []
-                if not candidates:
-                    continue
-                parts = (candidates[0].get("content") or {}).get("parts") or []
-                for part in parts:
-                    if part.get("thoughtSignature"):
-                        thought_signature = part["thoughtSignature"]
-                    if "text" in part and part["text"]:
-                        text_pieces.append(part["text"])
-                        if on_token:
-                            on_token(part["text"])
-                    if "functionCall" in part:
-                        call = part["functionCall"] or {}
-                        tool_call: Dict[str, Any] = {
-                            "id": call.get("id") or f"call_{uuid.uuid4().hex[:12]}",
-                            "type": "function",
-                            "function": {
-                                "name": call.get("name", ""),
-                                "arguments": json.dumps(call.get("args") or {}),
-                            },
-                        }
-                        signature = part.get("thoughtSignature") or thought_signature
-                        if signature:
-                            tool_call["gemini_thought_signature"] = signature
-                        tool_calls.append(tool_call)
             return {
                 "choices": [{
                     "message": {
@@ -847,7 +830,6 @@ class Assistant:
         on_event: Optional[EventCallback] = None,
         context: Optional[str] = None,
         is_cancelled: Optional[Callable[[], bool]] = None,
-        voice_mode: bool = False,
     ) -> str:
         """`context` is untrusted text (for example document excerpts) shown to the model for
         this one question only. It is not saved in the chat history."""
@@ -858,18 +840,10 @@ class Assistant:
             flattener = LinkFlattener(plain.feed)
             on_token = flattener.feed
         self._transient_context = context or None
-        self._voice_turn_style = (
-            getattr(self.app_config, "voice_style_prompt", "") if voice_mode else None
-        ) or None
-        self._voice_turn_model = (
-            (getattr(self.app_config, "voice_model", "") or "").strip() if voice_mode else None
-        ) or None
         try:
             return self._chat_inner(user_message, on_token, on_event, is_cancelled=is_cancelled)
         finally:
             self._transient_context = None
-            self._voice_turn_style = None
-            self._voice_turn_model = None
             if flattener:
                 flattener.flush()
             if plain:
@@ -1046,11 +1020,6 @@ class Assistant:
                 self.chat_history.add_message(Message(role="assistant", content=final_text))
                 return final_text
             api_messages = self.chat_history.get_api_messages(self.model_config.provider)
-            if self._voice_turn_style and api_messages and api_messages[0].get("role") == "system":
-                api_messages = [dict(m) for m in api_messages]
-                api_messages[0]["content"] = (
-                    f"{api_messages[0]['content']}\n\n[Voice reply style]\n{self._voice_turn_style}"
-                )
             if turn_context:
                 api_messages = self._with_context(api_messages, turn_context)
             use_stream = bool(self.streaming and on_token)
@@ -1109,7 +1078,13 @@ class Assistant:
                 self.chat_history.add_message(assistant_msg, compact=False)
                 for call in tool_calls:
                     if is_cancelled and is_cancelled():
-                        break
+                        self.chat_history.add_message(Message(
+                            role="tool",
+                            content="Cancelled by user.",
+                            name=(call.get("function") or {}).get("name") or "",
+                            tool_call_id=call.get("id"),
+                        ), compact=False)
+                        continue
                     function = call["function"]
                     name = function.get("name") or ""
                     try:
@@ -1178,6 +1153,8 @@ class Assistant:
             if messages[index].role == "user":
                 text = messages[index].content or ""
                 del messages[index:]
+                if self.app_config.auto_save:
+                    self.chat_history.save()
                 return text
         return None
 

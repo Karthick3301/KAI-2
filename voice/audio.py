@@ -4,13 +4,32 @@ from __future__ import annotations
 
 import math
 import threading
-import time
 from collections import deque
-from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Deque, Dict, Iterable, List, Optional, Union
 
 from voice.interfaces import AudioRecorder
 
 _MISSING_SD_WARNED = False
+MIC_LOCK = threading.RLock()
+
+
+def describe_mic_device(device: Optional[Union[int, str]] = None) -> str:
+    """Return a human-readable description of the active input microphone."""
+    sd = _import_sounddevice()
+    if sd is None:
+        return str(device or "default")
+    try:
+        devices = sd.query_devices()
+        if device is None:
+            default_in, _ = sd.default.device
+            if isinstance(default_in, int) and 0 <= default_in < len(devices):
+                return f"[{default_in}] {devices[default_in]['name']} (system default)"
+            return f"[{default_in}] system default"
+        if isinstance(device, int) and 0 <= device < len(devices):
+            return f"[{device}] {devices[device]['name']}"
+        return str(device)
+    except Exception:
+        return str(device or "default")
 
 
 def _import_sounddevice():
@@ -25,101 +44,29 @@ def _import_sounddevice():
         return None
 
 
-def _host_api_rank(host_api_name: str) -> Optional[int]:
-    """Return preference rank (lower is better), or None to exclude (WDM-KS)."""
-    low = (host_api_name or "").lower()
-    if "wdm-ks" in low:
-        return None
-    if "wasapi" in low:
-        return 0
-    if "directsound" in low:
-        return 1
-    if "mme" in low:
-        return 2
-    return 3
-
-
-def _get_host_api_names(sd: Any) -> Dict[int, str]:
-    try:
-        hostapis = sd.query_hostapis()
-        return {idx: str(h.get("name", "")) for idx, h in enumerate(hostapis)}
-    except Exception:
-        return {}
-
-
-def list_audio_devices(sd_module: Any = None) -> Dict[str, List[Dict[str, Any]]]:
-    """List deduplicated input/output devices (WASAPI > DirectSound > MME, never WDM-KS)."""
-    sd = sd_module or _import_sounddevice()
+def list_audio_devices() -> Dict[str, List[Dict[str, Any]]]:
+    """List available input and output audio devices. Returns empty lists if sounddevice is missing."""
+    sd = _import_sounddevice()
     if sd is None:
         return {"inputs": [], "outputs": []}
-
-    best_inputs: Dict[str, Tuple[int, bool, Dict[str, Any]]] = {}
-    best_outputs: Dict[str, Tuple[int, bool, Dict[str, Any]]] = {}
+    inputs: List[Dict[str, Any]] = []
+    outputs: List[Dict[str, Any]] = []
     try:
         devices = sd.query_devices()
-        hostapis = sd.query_hostapis()
-        host_names = {idx: str(h.get("name", "")) for idx, h in enumerate(hostapis)}
-        host_def_in = {int(h.get("default_input_device", -1)) for h in hostapis}
-        host_def_out = {int(h.get("default_output_device", -1)) for h in hostapis}
         default_in, default_out = sd.default.device
         for idx, dev in enumerate(devices):
-            host_idx = int(dev.get("hostapi", -1))
-            host_api = host_names.get(host_idx, "")
-            rank = _host_api_rank(host_api)
-            if rank is None:
-                continue
-
-            name = str(dev.get("name", f"Device {idx}")).strip()
-            norm_key = name.lower()
-            value = f"{name} [{host_api}]" if host_api else name
-
-            in_ch = int(dev.get("max_input_channels", 0))
-            if in_ch > 0:
-                is_def = idx == default_in or idx in host_def_in
-                entry = {
-                    "index": idx,
-                    "name": name,
-                    "host_api": host_api,
-                    "channels": in_ch,
-                    "default": is_def,
-                    "value": value,
-                }
-                prev = best_inputs.get(norm_key)
-                if prev is None or (rank, not is_def) < (prev[0], not prev[1]):
-                    if prev is not None and prev[1]:
-                        entry["default"] = True
-                    best_inputs[norm_key] = (rank, bool(entry["default"]), entry)
-                elif is_def:
-                    prev[2]["default"] = True
-
-            out_ch = int(dev.get("max_output_channels", 0))
-            if out_ch > 0:
-                is_def = idx == default_out or idx in host_def_out
-                entry = {
-                    "index": idx,
-                    "name": name,
-                    "host_api": host_api,
-                    "channels": out_ch,
-                    "default": is_def,
-                    "value": value,
-                }
-                prev = best_outputs.get(norm_key)
-                if prev is None or (rank, not is_def) < (prev[0], not prev[1]):
-                    if prev is not None and prev[1]:
-                        entry["default"] = True
-                    best_outputs[norm_key] = (rank, bool(entry["default"]), entry)
-                elif is_def:
-                    prev[2]["default"] = True
+            name = str(dev.get("name", f"Device {idx}"))
+            if int(dev.get("max_input_channels", 0)) > 0:
+                inputs.append({"index": idx, "name": name, "default": idx == default_in})
+            if int(dev.get("max_output_channels", 0)) > 0:
+                outputs.append({"index": idx, "name": name, "default": idx == default_out})
     except Exception:
         pass
-
-    inputs = [item[2] for item in best_inputs.values()]
-    outputs = [item[2] for item in best_outputs.values()]
     return {"inputs": inputs, "outputs": outputs}
 
 
 def parse_device_setting(value: Optional[str]) -> Optional[Union[int, str]]:
-    """Convert a config device string ('' / '2' / 'Mic Name [WASAPI]') to sounddevice device arg."""
+    """Convert a config device string ('' / '2' / 'Mic Name') to sounddevice device arg."""
     cleaned = (value or "").strip()
     if not cleaned:
         return None
@@ -127,166 +74,6 @@ def parse_device_setting(value: Optional[str]) -> Optional[Union[int, str]]:
         return int(cleaned)
     except ValueError:
         return cleaned
-
-
-def _split_device_label(label: str) -> Tuple[str, str]:
-    cleaned = (label or "").strip()
-    if cleaned.endswith("]") and " [" in cleaned:
-        name_part, host_part = cleaned.rsplit(" [", 1)
-        return name_part.strip(), host_part[:-1].strip()
-    return cleaned, ""
-
-
-def resolve_audio_device(
-    setting: Optional[str],
-    kind: str = "input",
-    sd_module: Any = None,
-) -> Tuple[Optional[int], str, str]:
-    """Resolve a saved device name/host-API (or legacy index) to a current device index.
-
-    Returns (device_index_or_none, resolved_label, fallback_notice).
-    """
-    raw = (setting or "").strip()
-    if not raw:
-        return (None, "", "")
-
-    sd = sd_module or _import_sounddevice()
-    if sd is None:
-        return (None, "", "")
-
-    try:
-        devices = sd.query_devices()
-        host_names = _get_host_api_names(sd)
-    except Exception:
-        return (None, "", f"Saved {kind} device '{raw}' could not be queried; using system default.")
-
-    ch_key = "max_input_channels" if kind == "input" else "max_output_channels"
-
-    # Legacy numeric index support
-    try:
-        idx = int(raw)
-        if 0 <= idx < len(devices) and int(devices[idx].get(ch_key, 0)) > 0:
-            host_api = host_names.get(int(devices[idx].get("hostapi", -1)), "")
-            if _host_api_rank(host_api) is not None:
-                name = str(devices[idx].get("name", f"Device {idx}")).strip()
-                label = f"{name} [{host_api}]" if host_api else name
-                return (idx, label, "")
-        return (None, "", f"Saved {kind} device '{raw}' not found; using system default.")
-    except ValueError:
-        pass
-
-    target_name, target_host = _split_device_label(raw)
-    target_name_low = target_name.lower()
-    target_host_low = target_host.lower()
-
-    candidates: List[Tuple[int, int, str]] = []
-    for idx, dev in enumerate(devices):
-        if int(dev.get(ch_key, 0)) <= 0:
-            continue
-        host_api = host_names.get(int(dev.get("hostapi", -1)), "")
-        rank = _host_api_rank(host_api)
-        if rank is None:
-            continue
-        dev_name = str(dev.get("name", "")).strip()
-        if dev_name.lower() != target_name_low:
-            continue
-        label = f"{dev_name} [{host_api}]" if host_api else dev_name
-        if target_host_low and host_api.lower() == target_host_low:
-            return (idx, label, "")
-        candidates.append((rank, idx, label))
-
-    if candidates:
-        candidates.sort(key=lambda item: item[0])
-        _, idx, label = candidates[0]
-        return (idx, label, "")
-
-    return (None, "", f"Saved {kind} device '{raw}' disappeared; using system default.")
-
-
-def probe_output_device(
-    device_arg: Optional[int] = None,
-    sd_module: Any = None,
-    duration_s: float = 0.6,
-    clock: Callable[[], float] = time.perf_counter,
-) -> Tuple[bool, float, str]:
-    """Write ~600ms of silence to RawOutputStream and verify real playback time is consumed."""
-    sd = sd_module or _import_sounddevice()
-    if sd is None:
-        return (False, 0.0, "sounddevice_missing")
-    try:
-        dev_info = sd.query_devices(device_arg, "output") if device_arg is not None else sd.query_devices(kind="output")
-        host_names = _get_host_api_names(sd)
-        host_api = host_names.get(int(dev_info.get("hostapi", -1)), "")
-        if _host_api_rank(host_api) is None:
-            return (False, 0.0, "wdm_ks_excluded")
-        sr = int(float(dev_info.get("default_samplerate", 44100) or 44100))
-        num_frames = max(1, int(sr * duration_s))
-        silence = b"\x00" * (num_frames * 2)
-        t0 = clock()
-        with sd.RawOutputStream(
-            samplerate=sr,
-            channels=1,
-            dtype="int16",
-            device=device_arg,
-        ) as stream:
-            latency_s = float(getattr(stream, "latency", 0.05) or 0.05)
-            stream.write(silence)
-        elapsed = clock() - t0
-        if elapsed < duration_s * 0.65:
-            return (False, latency_s * 1000.0, "instant_return")
-        return (True, latency_s * 1000.0, host_api)
-    except Exception:
-        return (False, 0.0, "open_failed")
-
-
-def select_working_output_device(
-    setting: Optional[str] = None,
-    sd_module: Any = None,
-    clock: Callable[[], float] = time.perf_counter,
-) -> Tuple[Optional[int], str, float, str]:
-    """Resolve and probe output device, trying WASAPI -> DirectSound -> MME (never WDM-KS).
-
-    Returns (device_index_or_none, notice, output_latency_ms, working_host_api).
-    """
-    sd = sd_module or _import_sounddevice()
-    if sd is None:
-        return (None, "", 50.0, "")
-
-    idx, _label, notice = resolve_audio_device(setting, kind="speaker", sd_module=sd)
-    if idx is not None:
-        ok, lat_ms, host_api = probe_output_device(idx, sd_module=sd, clock=clock)
-        if ok:
-            return (idx, notice, lat_ms, host_api)
-        notice = f"Speaker device '{setting}' failed playback probe; falling back to working output."
-
-    # Try each host API's default output first (WASAPI -> DirectSound -> MME, never WDM-KS)
-    try:
-        devices = sd.query_devices()
-        hostapis = sd.query_hostapis()
-        host_names = {idx: str(h.get("name", "")) for idx, h in enumerate(hostapis)}
-        host_def_out = {int(h.get("default_output_device", -1)) for h in hostapis}
-        default_out = sd.default.device[1]
-    except Exception:
-        return (None, notice, 50.0, "")
-
-    candidates: List[Tuple[int, bool, int]] = []
-    for d_idx, dev in enumerate(devices):
-        if int(dev.get("max_output_channels", 0)) <= 0:
-            continue
-        host_api = host_names.get(int(dev.get("hostapi", -1)), "")
-        rank = _host_api_rank(host_api)
-        if rank is None:
-            continue
-        is_default = (d_idx == default_out) or (d_idx in host_def_out)
-        candidates.append((rank, not is_default, d_idx))
-
-    candidates.sort()
-    for _rank, _not_def, d_idx in candidates:
-        ok, lat_ms, host_api = probe_output_device(d_idx, sd_module=sd, clock=clock)
-        if ok:
-            return (d_idx, notice, lat_ms, host_api)
-
-    return (None, notice, 50.0, "")
 
 
 def compute_rms(frame: Any) -> float:
@@ -308,68 +95,19 @@ def compute_rms(frame: Any) -> float:
         return math.sqrt(sq / len(frame))
 
 
-def audio_peak(frame: Any) -> float:
-    """Return peak absolute amplitude normalized to [0.0, 1.0]."""
-    if frame is None or isinstance(frame, (str, bytes, bytearray)):
-        return 0.0
-    try:
-        import numpy as np
-        arr = np.asarray(frame)
-        if arr.size == 0 or arr.dtype.kind in ("U", "S", "O"):
-            return 0.0
-        if np.issubdtype(arr.dtype, np.integer):
-            arr = arr.astype(np.float32) / 32768.0
-        else:
-            arr = arr.astype(np.float32, copy=False)
-        return float(np.max(np.abs(arr)))
-    except ImportError:
-        if not frame:
-            return 0.0
-        return max(abs(float(x)) for x in frame)
-
-
-def normalize_quiet_audio(
-    audio: Any,
-    *,
-    quiet_peak_threshold: float = 0.08,
-    target_peak: float = 0.5,
-    max_gain: float = 12.0,
-) -> Any:
-    """Peak-normalize very quiet audio clips with a safe gain cap."""
-    import numpy as np
-
-    arr = np.asarray(audio)
-    if arr.size == 0:
-        return arr
-    if np.issubdtype(arr.dtype, np.integer):
-        arr = arr.astype(np.float32) / 32768.0
-    else:
-        arr = arr.astype(np.float32, copy=False).reshape(-1)
-
-    peak = float(np.max(np.abs(arr)))
-    if 0.0 < peak < quiet_peak_threshold:
-        gain = min(max_gain, target_peak / peak)
-        return np.clip(arr * gain, -1.0, 1.0).astype(np.float32)
-    return arr
-
-
 class EnergyVAD:
-    """Energy-based Voice Activity Detector with ambient calibration, pre-roll, silence, and max-length rules."""
+    """Energy-based Voice Activity Detector with pre-roll, min-speech, silence, and max-length rules."""
 
     def __init__(
         self,
         sample_rate: int = 16000,
         frame_ms: int = 30,
         energy_threshold: float = 0.015,
-        silence_duration_s: float = 0.9,
+        silence_duration_s: float = 1.2,
         max_duration_s: float = 15.0,
         min_speech_s: float = 0.3,
         pre_speech_timeout_s: float = 6.0,
         pre_roll_s: float = 0.3,
-        sensitivity: float = 2.5,
-        min_floor: float = 0.008,
-        recalibrate_idle_s: float = 300.0,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.sample_rate = sample_rate
         self.frame_ms = frame_ms
@@ -381,30 +119,6 @@ class EnergyVAD:
         self.min_speech_s = min_speech_s
         self.pre_speech_timeout_s = pre_speech_timeout_s
         self.pre_roll_frames = max(1, int(pre_roll_s / self.frame_s))
-        self.sensitivity = max(1.1, float(sensitivity))
-        self.min_floor = max(0.001, float(min_floor))
-        self.recalibrate_idle_s = max(10.0, float(recalibrate_idle_s))
-        self._clock = clock
-        self.ambient_rms: Optional[float] = None
-        self._last_calibrated_at: Optional[float] = None
-
-    def needs_recalibration(self) -> bool:
-        if self._last_calibrated_at is None:
-            return True
-        return (self._clock() - self._last_calibrated_at) >= self.recalibrate_idle_s
-
-    def calibrate_from_frames(self, frames: Iterable[Any]) -> float:
-        """Measure ambient RMS across frames and set energy_threshold = max(floor, noise * sensitivity)."""
-        rms_values = sorted(compute_rms(f) for f in frames)
-        if not rms_values:
-            noise_rms = 0.0
-        else:
-            mid = len(rms_values) // 2
-            noise_rms = rms_values[mid]
-        self.ambient_rms = noise_rms
-        self.energy_threshold = max(self.min_floor, noise_rms * self.sensitivity)
-        self._last_calibrated_at = self._clock()
-        return self.energy_threshold
 
     def process_frames(
         self,
@@ -455,6 +169,8 @@ class EnergyVAD:
                 if total_frames * self.frame_s >= self.max_duration_s:
                     break
 
+        if stop_event is not None and stop_event.is_set():
+            return None
         if not speech_started:
             return None
         if speech_frames * self.frame_s < self.min_speech_s:
@@ -470,34 +186,8 @@ class SoundDeviceRecorder(AudioRecorder):
         device: Optional[str] = None,
         vad: Optional[EnergyVAD] = None,
     ) -> None:
-        self.device_setting = (device or "").strip()
-        idx, _label, notice = resolve_audio_device(self.device_setting, kind="input")
-        self.device = idx if idx is not None else parse_device_setting(device)
-        self.fallback_notice = notice
+        self.device = parse_device_setting(device)
         self.vad = vad or EnergyVAD()
-
-    def calibrate(self, duration_s: float = 0.7) -> Optional[float]:
-        """Sample ambient microphone noise for ~0.7s and calibrate VAD threshold."""
-        sd = _import_sounddevice()
-        if sd is None:
-            return None
-        num_frames = max(1, int(duration_s / self.vad.frame_s))
-        frames: List[Any] = []
-        try:
-            with sd.InputStream(
-                samplerate=self.vad.sample_rate,
-                channels=1,
-                dtype="float32",
-                blocksize=self.vad.frame_samples,
-                device=self.device,
-            ) as stream:
-                for _ in range(num_frames):
-                    data, _overflow = stream.read(self.vad.frame_samples)
-                    frames.append(data[:, 0].copy())
-            return self.vad.calibrate_from_frames(frames)
-        except Exception as exc:
-            print(f"[Voice] Calibration error: {exc}")
-            return None
 
     def record_utterance(self, stop_event: Optional[threading.Event] = None) -> Optional[Any]:
         sd = _import_sounddevice()
@@ -518,15 +208,31 @@ class SoundDeviceRecorder(AudioRecorder):
                     continue
 
         try:
-            with sd.InputStream(
-                samplerate=self.vad.sample_rate,
-                channels=1,
-                dtype="float32",
-                blocksize=self.vad.frame_samples,
-                device=self.device,
-                callback=_callback,
-            ):
-                return self.vad.process_frames(_frame_iter(), stop_event=stop_event)
+            with MIC_LOCK:
+                print(f"[Voice] Recording utterance using mic: {describe_mic_device(self.device)}")
+                with sd.InputStream(
+                    samplerate=self.vad.sample_rate,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=self.vad.frame_samples,
+                    device=self.device,
+                    callback=_callback,
+                ):
+                    audio = self.vad.process_frames(_frame_iter(), stop_event=stop_event)
         except Exception as exc:
             print(f"[Voice] Microphone error: {exc}")
             return None
+
+        if audio is None:
+            return None
+
+        import numpy as np
+        arr = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if arr.size == 0:
+            return None
+        rms = compute_rms(arr)
+        peak = float(np.max(np.abs(arr)))
+        if rms < max(0.008, self.vad.energy_threshold * 0.5) or peak < 0.02:
+            print(f"[Voice] Ignoring silence/noise (rms={rms:.4f}, peak={peak:.4f})")
+            return None
+        return audio

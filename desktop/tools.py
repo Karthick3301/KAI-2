@@ -150,6 +150,15 @@ def _find_hwnds_for_executable(exe_name: str) -> List[int]:
     elif exe_lower == "mspaint.exe":
         targets.update({"paint.exe"})
 
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
     found: List[int] = []
 
     def enum_cb(hwnd: int, extra: Any) -> bool:

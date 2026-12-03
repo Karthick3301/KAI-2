@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from kai.paths import MODELS_DIR
+from voice.audio import compute_rms
 from voice.interfaces import STTEngine, WakeWordDetector
 from voice.legacy import contains_wake_word
 
@@ -107,21 +108,52 @@ class KeywordWakeWordDetector(WakeWordDetector):
     def __init__(self, stt_engine: STTEngine, wake_phrase: str = "hey kai") -> None:
         self.stt_engine = stt_engine
         self.wake_phrase = wake_phrase
+        self._buf: List[Any] = []
+        self._buf_samples = 0
+        self._since_check = 0
+
+    def reset(self) -> None:
+        self._buf.clear()
+        self._buf_samples = 0
+        self._since_check = 0
 
     def detect(self, audio_chunk: Any) -> bool:
         if audio_chunk is None:
             return False
-        text = self.stt_engine.transcribe(audio_chunk, language="en")
+        # Streamed short frames (e.g. 80ms / 1280 samples) are buffered into a ~1.5s window
+        if not isinstance(audio_chunk, (bytes, bytearray)) and hasattr(audio_chunk, "size") and audio_chunk.size <= 2048:
+            import numpy as np
+            frame = np.asarray(audio_chunk).reshape(-1)
+            self._buf.append(frame)
+            self._buf_samples += frame.size
+            self._since_check += frame.size
+            while self._buf_samples > 24000 and len(self._buf) > 1:
+                removed = self._buf.pop(0)
+                self._buf_samples -= removed.size
+            if self._buf_samples < 9600 or self._since_check < 6400:
+                return False
+            self._since_check = 0
+            clip = np.concatenate(self._buf)
+            if compute_rms(clip) < 0.012:
+                return False
+            text = self.stt_engine.transcribe(clip, language="en")
+        else:
+            if not isinstance(audio_chunk, (bytes, bytearray)) and compute_rms(audio_chunk) < 0.012:
+                return False
+            text = self.stt_engine.transcribe(audio_chunk, language="en")
         if not text:
             return False
-        return contains_wake_word(text, self.wake_phrase)
+        matched = contains_wake_word(text, self.wake_phrase)
+        if matched:
+            self.reset()
+        return matched
 
 
 def create_wake_detector(
     wake_model: str = "hey_jarvis",
     sensitivity: float = 0.5,
     stt_engine: Optional[STTEngine] = None,
-    models_dir: str | Path = "models",
+    models_dir: str | Path = MODELS_DIR,
 ) -> WakeWordDetector:
     """Create the configured wake word detector (openWakeWord or optional keyword fallback)."""
     name = (wake_model or "hey_jarvis").strip()

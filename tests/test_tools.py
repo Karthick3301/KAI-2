@@ -189,3 +189,26 @@ class ReminderToolTests(unittest.TestCase):
         self.assertIn("set_reminder", g_names)
         self.assertIn("list_reminders", g_names)
         self.assertIn("delete_reminder", g_names)
+
+    def test_desktop_tool_filters_extra_args_and_coerces_bool_false(self):
+        from unittest import mock
+        from kai.tools.tools import execute_tool, register_desktop_tools
+
+        register_desktop_tools(True)
+        try:
+            with mock.patch("desktop.execute_desktop_tool", return_value="ok") as mock_exec:
+                res = execute_tool(
+                    "move_file",
+                    {
+                        "source_path": "a.txt",
+                        "destination_path": "b.txt",
+                        "overwrite": "false",
+                        "hallucinated_extra": 123,
+                    },
+                )
+            self.assertEqual(res, "ok")
+            called_args = mock_exec.call_args[0][1]
+            self.assertIs(called_args["overwrite"], False)
+            self.assertNotIn("hallucinated_extra", called_args)
+        finally:
+            register_desktop_tools(False)

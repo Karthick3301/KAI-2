@@ -496,13 +496,13 @@
   ::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.32);
   }
-  body[data-theme="light"] * {
+  :root[data-theme="light"] * {
     scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
   }
-  body[data-theme="light"] ::-webkit-scrollbar-thumb {
+  :root[data-theme="light"] ::-webkit-scrollbar-thumb {
     background: rgba(0, 0, 0, 0.18);
   }
-  body[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  :root[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
     background: rgba(0, 0, 0, 0.34);
   }
 
@@ -751,7 +751,7 @@
       <select class="field" id="sModel"></select>
       <p class="note" id="sModelNote" style="margin-top:4px; font-size:11.5px;"></p>
       
-      <label for="sVoice">Browser voice - online (fallback)</label>
+      <label for="sVoice">AI voice (browser speech)</label>
       <div style="display:flex; gap:8px">
         <select class="field" id="sVoice" style="flex:1"></select>
         <button type="button" class="btn" id="vTest">Test</button>

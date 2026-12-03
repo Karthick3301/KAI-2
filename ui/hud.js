@@ -62,11 +62,15 @@
   if ($("menuFullscreenBtn")) $("menuFullscreenBtn").onclick = () => { closeAllMenus(); toggleFullscreen(); };
 
   /* ---------- Audio Chime (Web Audio API) ---------- */
+  let kaiChimeCtx = null;
   function playKaiChime() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      if (!kaiChimeCtx || kaiChimeCtx.state === "closed") {
+        kaiChimeCtx = new AudioCtx();
+      }
+      const ctx = kaiChimeCtx;
       if (ctx.state === "suspended") ctx.resume();
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
@@ -363,7 +367,7 @@
       drawNetGraph();
 
       if ($("statusUptime")) $("statusUptime").textContent = formatUptime(d.uptime_seconds);
-      if ($("statusProcs")) $("statusProcs").textContent = d.process_count !== null ? String(d.process_count) : "N/A";
+      if ($("statusProcs")) $("statusProcs").textContent = d.process_count != null ? String(d.process_count) : "N/A";
       if ($("statusPlatform")) $("statusPlatform").textContent = d.platform || "WINDOWS";
     } catch (e) {}
   }
@@ -877,32 +881,11 @@
       wakeWordOn = Boolean(vs.enabled && !pttMode);
       $("wakeWordState").textContent = wakeWordOn ? "ON" : "OFF";
     }
-    if (typeof vs.ptt_mode === "boolean") {
-      pttMode = vs.ptt_mode;
-      localStorage.setItem("kai-hud-ptt", pttMode ? "on" : "off");
-    }
     if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
-    if ($("bargeInState")) $("bargeInState").textContent = vs.barge_in ? "ON" : "OFF";
-
-    const timingEl = $("voiceTimingLine");
-    if (timingEl) {
-      const lt = vs.last_turn;
-      if (speakEnabled && lt && typeof lt.total_s === "number") {
-        const stt = Number(lt.stt_s || 0).toFixed(1);
-        const llm = Number(lt.llm_first_token_s || 0).toFixed(1);
-        const tts = (Number(lt.tts_first_audio_s || 0) + Number(lt.playback_start_s || 0)).toFixed(1);
-        const total = Number(lt.total_s || 0).toFixed(1);
-        timingEl.textContent = `STT ${stt}s | LLM ${llm}s | TTS ${tts}s | total ${total}s`;
-        timingEl.hidden = false;
-      } else {
-        timingEl.textContent = "";
-        timingEl.hidden = true;
-      }
-    }
 
     if (!isBusy) {
       const mapped = String(vs.state || "idle").toUpperCase();
-      if (["IDLE", "LOADING", "LISTENING", "THINKING", "SPEAKING", "MUTED"].includes(mapped)) setState(mapped);
+      if (["IDLE", "LISTENING", "THINKING", "SPEAKING", "MUTED"].includes(mapped)) setState(mapped);
       if ($("stopBtn")) $("stopBtn").disabled = vs.state !== "speaking";
     }
   }
@@ -934,7 +917,7 @@
     $("stopBtn").onclick = () => {
       if (streamAbort) streamAbort.abort();
       sendVoiceAction({ action: "stop" });
-      setState("IDLE");
+      setState(serverVoiceState.muted ? "MUTED" : "IDLE");
     };
   }
 
@@ -1108,16 +1091,10 @@
       pttMode = !pttMode;
       localStorage.setItem("kai-hud-ptt", pttMode ? "on" : "off");
       if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
-      sendVoiceAction({ action: "set_settings", ptt_mode: pttMode });
+      if (pttMode && serverVoiceState.enabled) {
+        sendVoiceAction({ action: "disable" });
+      }
       appendMessage("SYSTEM", `Push-to-talk ${pttMode ? "enabled (use MIC button)" : "disabled"}.`);
-      closeAllMenus();
-    };
-  }
-  if ($("menuBargeInBtn")) {
-    $("menuBargeInBtn").onclick = () => {
-      const next = !Boolean(serverVoiceState.barge_in);
-      sendVoiceAction({ action: "set_settings", barge_in: next });
-      appendMessage("SYSTEM", `Barge-in ${next ? "enabled (use headphones)" : "disabled (half-duplex)"}.`);
       closeAllMenus();
     };
   }
@@ -1276,7 +1253,7 @@
   }
   if ($("custApplyBtn")) {
     $("custApplyBtn").onclick = async () => {
-      await fetch("/api/persona", {
+      const res = await fetch("/api/persona", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1286,6 +1263,15 @@
           instructions: cachedState.instructions || "",
         }),
       });
+      if (!res.ok) {
+        let msg = `Failed to update persona (HTTP ${res.status})`;
+        try {
+          const errData = await res.json();
+          if (errData && errData.error) msg = errData.error;
+        } catch (e) {}
+        appendMessage("SYSTEM", msg);
+        return;
+      }
       await sendVoiceAction({
         action: "set_settings",
         tts_engine: $("custTtsEngine").value,
@@ -1304,27 +1290,21 @@
       const data = await res.json();
       if ($("micDeviceSelect")) {
         $("micDeviceSelect").innerHTML = '<option value="">Default Mic</option>';
-        const savedMic = String(serverVoiceState.mic_device || "");
         (data.inputs || []).forEach((d) => {
           const opt = document.createElement("option");
-          const val = String(d.value || d.name || "");
-          opt.value = val;
-          const host = d.host_api ? ` (${d.host_api})` : "";
-          opt.textContent = d.name + host + (d.default ? " [Default]" : "");
-          if (savedMic && (val === savedMic || d.name === savedMic || String(d.index) === savedMic)) opt.selected = true;
+          opt.value = String(d.index);
+          opt.textContent = d.name + (d.default ? " (Default)" : "");
+          if (String(d.index) === String(serverVoiceState.mic_device || "")) opt.selected = true;
           $("micDeviceSelect").appendChild(opt);
         });
       }
       if ($("speakerDeviceSelect")) {
         $("speakerDeviceSelect").innerHTML = '<option value="">Default Speaker</option>';
-        const savedSpk = String(serverVoiceState.speaker_device || "");
         (data.outputs || []).forEach((d) => {
           const opt = document.createElement("option");
-          const val = String(d.value || d.name || "");
-          opt.value = val;
-          const host = d.host_api ? ` (${d.host_api})` : "";
-          opt.textContent = d.name + host + (d.default ? " [Default]" : "");
-          if (savedSpk && (val === savedSpk || d.name === savedSpk || String(d.index) === savedSpk)) opt.selected = true;
+          opt.value = String(d.index);
+          opt.textContent = d.name + (d.default ? " (Default)" : "");
+          if (String(d.index) === String(serverVoiceState.speaker_device || "")) opt.selected = true;
           $("speakerDeviceSelect").appendChild(opt);
         });
       }
@@ -1401,16 +1381,18 @@
       });
       const data = await res.json();
       list.innerHTML = "";
-      (data.choices || []).forEach((c) => {
+      const items = data.options || [];
+      items.forEach((c) => {
+        const isActive = c.provider === data.provider && c.name === data.current;
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = `dropdown-item ${c.active ? "primary" : ""}`;
-        btn.textContent = `${c.provider.toUpperCase()} — ${c.model}${c.active ? " (ACTIVE)" : ""}`;
+        btn.className = `dropdown-item ${isActive ? "primary" : ""}`;
+        btn.textContent = `${String(c.provider || "").toUpperCase()} — ${c.name}${isActive ? " (ACTIVE)" : ""}`;
         btn.onclick = async () => {
           const r = await fetch("/api/model", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ provider: c.provider, model: c.model }),
+            body: JSON.stringify({ provider: c.provider, name: c.name }),
           });
           if (r.ok) {
             await loadState(false);

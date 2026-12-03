@@ -36,7 +36,15 @@ class Message:
     def to_api_dict(self, provider: str) -> Dict[str, Any]:
         payload: Dict[str, Any] = {"role": self.role, "content": self.content or ""}
         if self.role == "assistant" and self.tool_calls:
-            payload["tool_calls"] = self.tool_calls
+            if provider == "gemini":
+                payload["tool_calls"] = self.tool_calls
+            else:
+                payload["tool_calls"] = [
+                    {k: v for k, v in tc.items() if k != "gemini_thought_signature"}
+                    if isinstance(tc, dict)
+                    else tc
+                    for tc in self.tool_calls
+                ]
         if self.role == "tool":
             if provider in ("mistral", "gemini"):
                 if self.name:
@@ -136,7 +144,10 @@ def repair_history_body(body: List[Message]) -> List[Message]:
                 tools.append(body[next_index])
                 next_index += 1
             previous_ok = bool(repaired) and repaired[-1].role in ("user", "tool")
-            if previous_ok and tools:
+            expected_ids = [c.get("id") for c in (message.tool_calls or []) if c.get("id")]
+            got_ids = {t.tool_call_id for t in tools if t.tool_call_id}
+            all_matched = (not expected_ids or all(cid in got_ids for cid in expected_ids))
+            if previous_ok and tools and len(tools) >= len(message.tool_calls or []) and all_matched:
                 repaired.append(message)
                 repaired.extend(tools)
             index = next_index
@@ -189,6 +200,8 @@ def sanitize_gemini_contents(contents: List[Dict[str, Any]]) -> List[Dict[str, A
 
         if has_call:
             if cleaned and cleaned[-1].get("role") == "model":
+                if not any(t.get("role") == "user" for t in cleaned):
+                    continue
                 cleaned[-1]["parts"] = list(cleaned[-1].get("parts") or []) + parts
                 continue
             previous = cleaned[-1] if cleaned else None
@@ -262,7 +275,10 @@ class ChatHistory:
                 if not line:
                     continue
                 try:
-                    loaded.append(Message.from_dict(json.loads(line)))
+                    parsed = json.loads(line)
+                    if not isinstance(parsed, dict):
+                        continue
+                    loaded.append(Message.from_dict(parsed))
                 except json.JSONDecodeError:
                     continue
         self.messages = loaded

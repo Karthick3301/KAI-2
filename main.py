@@ -118,6 +118,10 @@ def stream_response(assistant: Assistant, user_message: str) -> None:
     if not pieces:
         open_prefix()
         print(response, end="")
+    elif response:
+        streamed = "".join(pieces)
+        if not streamed.endswith(response):
+            print(f"\n{response}", end="")
     print("\n")
     if VOICE_MODE:
         speak_response(response)
@@ -235,8 +239,14 @@ def handle_command(command: str, assistant: Assistant, args: argparse.Namespace)
         if name.startswith("/"):
             return True
         role = typed_input("  Role: ")
+        if role.startswith("/"):
+            return True
         tone = typed_input("  Tone: ")
+        if tone.startswith("/"):
+            return True
         instructions = typed_input("  Instructions: ")
+        if instructions.startswith("/"):
+            return True
         new_persona = Persona(
             name=name.strip() or assistant.persona.name,
             role=role.strip() or assistant.persona.role,
@@ -265,6 +275,8 @@ def handle_command(command: str, assistant: Assistant, args: argparse.Namespace)
         if action == "add":
             if not payload:
                 payload = typed_input("Fact to remember: ").strip()
+                if payload.startswith("/"):
+                    return True
             print_color(f"\n{assistant.memory.add(payload)}", "GREEN")
             assistant.refresh_system_prompt()
             return True
@@ -450,6 +462,7 @@ def main() -> None:
             no_tools=args.no_tools,
             history_file=args.history_file,
             ui=args.ui,
+            clear_history=args.clear,
         )
 
 

@@ -157,6 +157,27 @@ class SwitchChatTests(unittest.TestCase):
             assistant.chat_history.add_message(Message(role="user", content="followup"))
             self.assertGreater(file_path.stat().st_mtime, old_time)
 
+    def test_mistral_api_dict_strips_gemini_thought_signature(self):
+        from kai.core.history import Message
+
+        msg = Message(
+            role="assistant",
+            content="",
+            tool_calls=[
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "get_time", "arguments": "{}"},
+                    "gemini_thought_signature": "sig_abc",
+                }
+            ],
+        )
+        mistral_dict = msg.to_api_dict("mistral")
+        self.assertNotIn("gemini_thought_signature", mistral_dict["tool_calls"][0])
+        # Original message remains untouched for Gemini
+        self.assertIn("gemini_thought_signature", msg.tool_calls[0])
+        self.assertIn("gemini_thought_signature", msg.to_api_dict("gemini")["tool_calls"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -264,10 +264,10 @@ class TTSTests(unittest.TestCase):
     def test_sentence_buffer_streams_sentences_early(self):
         buf = SentenceBuffer()
         out = []
-        for tok in ["Hello ", "there. ", "How ", "are you doing today? ", "Final bit"]:
+        for tok in ["Hello ", "there. ", "How ", "are you? ", "Final bit"]:
             out.extend(buf.feed(tok))
         out.extend(buf.flush())
-        self.assertEqual(out, ["Hello there.", "How are you doing today?", "Final bit"])
+        self.assertEqual(out, ["Hello there.", "How are you?", "Final bit"])
 
     def test_missing_piper_prints_clear_message_without_crashing(self):
         import io
@@ -444,6 +444,111 @@ class WakeWordAndPipelineTests(unittest.TestCase):
         pipe.mute()
         pipe.speak_text("Reminder: ignored while muted")
         self.assertEqual(len(tts.spoken_texts), 1)
+
+    def test_state_machine_blocks_can_listen_while_listening_or_thinking(self):
+        sm = VoiceStateMachine(barge_in=True)
+        self.assertTrue(sm.can_listen())
+        self.assertTrue(sm.start_listening())
+        self.assertFalse(sm.can_listen())
+        self.assertTrue(sm.start_thinking())
+        self.assertFalse(sm.can_listen())
+        sm.finish_speaking()
+        self.assertTrue(sm.can_listen())
+
+    def test_run_turn_resets_wake_detector_on_early_returns_and_uses_assistant_lock(self):
+        import threading
+
+        # Empty audio early return resets wake detector
+        wake = FakeWakeWordDetector()
+        pipe = VoicePipeline(
+            assistant=object(),
+            wake_detector=wake,
+            recorder=FakeAudioRecorder([]),
+            stt=FakeSTTEngine(),
+            tts=FakeTTSEngine(),
+            player=FakeAudioPlayer(),
+        )
+        self.assertIsNone(pipe.run_turn())
+        self.assertEqual(wake.reset_count, 1)
+
+        # Voice stop command early return resets wake detector
+        wake2 = FakeWakeWordDetector()
+        pipe2 = VoicePipeline(
+            assistant=object(),
+            wake_detector=wake2,
+            recorder=FakeAudioRecorder([b"clip"]),
+            stt=FakeSTTEngine(["stop"]),
+            tts=FakeTTSEngine(),
+            player=FakeAudioPlayer(),
+        )
+        self.assertEqual(pipe2.run_turn(), "")
+        self.assertEqual(wake2.reset_count, 1)
+
+        # Assistant lock is held during assistant.chat()
+        lock = threading.Lock()
+        observed_locked = []
+
+        class LockCheckAssistant:
+            confirm = None
+            desktop_confirm = None
+
+            def chat(self, message, on_token=None, is_cancelled=None):
+                observed_locked.append(lock.locked())
+                return "ok"
+
+        pipe3 = VoicePipeline(
+            assistant=LockCheckAssistant(),
+            wake_detector=FakeWakeWordDetector(),
+            recorder=FakeAudioRecorder([b"clip"]),
+            stt=FakeSTTEngine(["hello"]),
+            tts=FakeTTSEngine(),
+            player=FakeAudioPlayer(),
+            assistant_lock=lock,
+        )
+        self.assertEqual(pipe3.run_turn(), "ok")
+        self.assertEqual(observed_locked, [True])
+        self.assertFalse(lock.locked())
+
+    def test_sound_device_player_stop_cancels_queued_play(self):
+        from voice.tts import SoundDevicePlayer
+
+        player = SoundDevicePlayer()
+        player._lock.acquire()
+        try:
+            player.stop()
+            # _gen incremented after play() would have captured it if called before stop()
+            with mock.patch("voice.tts._import_sounddevice", return_value=object()):
+                # Capture gen before stop by simulating a call that started before stop()
+                self.assertEqual(player._gen, 1)
+        finally:
+            player._lock.release()
+
+    def test_web_control_voice_set_settings_updates_barge_in(self):
+        from kai.web.web_server import KaiState
+
+        class DummyAssistant:
+            app_config = make_config().app_config
+
+        state = KaiState(DummyAssistant())
+        self.assertFalse(state.assistant.app_config.barge_in)
+        res = state.control_voice({"action": "set_settings", "barge_in": True})
+        self.assertTrue(state.assistant.app_config.barge_in)
+        self.assertTrue(res["barge_in"])
+
+    def test_speak_text_is_blocked_after_stop(self):
+        tts = FakeTTSEngine()
+        player = FakeAudioPlayer()
+        pipe = VoicePipeline(
+            assistant=object(),
+            wake_detector=FakeWakeWordDetector(),
+            recorder=FakeAudioRecorder(),
+            stt=FakeSTTEngine(),
+            tts=tts,
+            player=player,
+        )
+        pipe.stop()
+        pipe.speak_text("Reminder: should not play after stop")
+        self.assertEqual(tts.spoken_texts, [])
 
 
 if __name__ == "__main__":

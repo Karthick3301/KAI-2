@@ -90,37 +90,77 @@ def _default_capture_screenshot(target_path: Path) -> None:
         (ctypes.c_byte * 8)(0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E),
     )
 
-    token = ctypes.c_ulong()
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.GetDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.ReleaseDC.restype = ctypes.c_int
+
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.BitBlt.argtypes = [
+        wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
+    ]
+    gdi32.BitBlt.restype = wintypes.BOOL
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteObject.restype = wintypes.BOOL
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    gdi32.DeleteDC.restype = wintypes.BOOL
+
+    gdiplus.GdiplusStartup.argtypes = [ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(GdiplusStartupInput), ctypes.c_void_p]
+    gdiplus.GdiplusStartup.restype = ctypes.c_int
+    gdiplus.GdiplusShutdown.argtypes = [ctypes.c_size_t]
+    gdiplus.GdiplusShutdown.restype = None
+    gdiplus.GdipCreateBitmapFromHBITMAP.argtypes = [wintypes.HBITMAP, wintypes.HPALETTE, ctypes.POINTER(ctypes.c_void_p)]
+    gdiplus.GdipCreateBitmapFromHBITMAP.restype = ctypes.c_int
+    gdiplus.GdipSaveImageToFile.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(GUID), ctypes.c_void_p]
+    gdiplus.GdipSaveImageToFile.restype = ctypes.c_int
+    gdiplus.GdipDisposeImage.argtypes = [ctypes.c_void_p]
+    gdiplus.GdipDisposeImage.restype = ctypes.c_int
+
+    token = ctypes.c_size_t()
     startup_in = GdiplusStartupInput(1, None, False, False)
     status = gdiplus.GdiplusStartup(ctypes.byref(token), ctypes.byref(startup_in), None)
     if status != 0:
         raise OSError(f"GdiplusStartup failed with status {status}")
 
+    hdc_screen = None
+    hdc_mem = None
+    hbm = None
+    old_obj = None
+    p_bitmap = ctypes.c_void_p()
     try:
         w = user32.GetSystemMetrics(0)  # SM_CXSCREEN
         h = user32.GetSystemMetrics(1)  # SM_CYSCREEN
-        hdc_screen = user32.GetDC(0)
+        hdc_screen = user32.GetDC(None)
         hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
         hbm = gdi32.CreateCompatibleBitmap(hdc_screen, w, h)
-        gdi32.SelectObject(hdc_mem, hbm)
+        old_obj = gdi32.SelectObject(hdc_mem, hbm)
         gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, 0, 0, 0x00CC0020)
 
-        p_bitmap = ctypes.c_void_p()
-        gdiplus.GdipCreateBitmapFromHBITMAP(hbm, 0, ctypes.byref(p_bitmap))
+        gdiplus.GdipCreateBitmapFromHBITMAP(hbm, None, ctypes.byref(p_bitmap))
 
         target_path.parent.mkdir(parents=True, exist_ok=True)
         save_status = gdiplus.GdipSaveImageToFile(
             p_bitmap, str(target_path), ctypes.byref(png_clsid), None
         )
-
-        gdiplus.GdipDisposeImage(p_bitmap)
-        gdi32.DeleteObject(hbm)
-        gdi32.DeleteDC(hdc_mem)
-        user32.ReleaseDC(0, hdc_screen)
-
         if save_status != 0:
             raise OSError(f"GdipSaveImageToFile failed with status {save_status}")
     finally:
+        if p_bitmap.value:
+            gdiplus.GdipDisposeImage(p_bitmap)
+        if hdc_mem and old_obj:
+            gdi32.SelectObject(hdc_mem, old_obj)
+        if hbm:
+            gdi32.DeleteObject(hbm)
+        if hdc_mem:
+            gdi32.DeleteDC(hdc_mem)
+        if hdc_screen:
+            user32.ReleaseDC(None, hdc_screen)
         gdiplus.GdiplusShutdown(token)
 
 

@@ -68,7 +68,6 @@ class ModelConfig:
     max_tokens: int = 2048
     num_ctx: int = 8192  # how much text a local Ollama model can see at once
     ollama_base_url: str = "http://localhost:11434"
-    ollama_keep_alive: str = "30m"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     gemini_base_url_native: str = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -163,23 +162,10 @@ class AppConfig:
     wake_sensitivity: float = 0.5
     whisper_model: str = "base"
     whisper_language: str = "en"
-    whisper_beam_size: int = 5
-    whisper_prompt: str = "KAI, Karthick, HUD, Ollama, Antigravity"
-    vad_sensitivity: float = 2.5
-    vad_silence_ms: int = 900
     tts_engine: str = "piper"
     tts_voice: str = ""
-    tts_rate: float = 1.0
-    tts_sentence_pause_ms: int = 120
-    tts_pronunciations: str = ""
     mic_device: str = ""
     speaker_device: str = ""
-    echo_tail_ms: Optional[int] = None  # None = auto (output latency + 250ms)
-    voice_style_prompt: str = (
-        "Answer in one to three short spoken sentences. No markdown, no lists, no URLs. "
-        "If the answer is long, give the key point and say the rest is on screen."
-    )
-    voice_model: str = ""
     barge_in: bool = False
     web_fetch_max_chars: int = 8000
     max_tool_result_chars: int = 4000
@@ -190,8 +176,8 @@ class AppConfig:
 
 class Config:
     def __init__(self) -> None:
-        self.mistral_api_key: Optional[str] = os.getenv("MISTRAL_API_KEY") or None
-        self.gemini_api_key: Optional[str] = os.getenv("GEMINI_API_KEY") or None
+        self.mistral_api_key: Optional[str] = (os.getenv("MISTRAL_API_KEY") or "").strip() or None
+        self.gemini_api_key: Optional[str] = (os.getenv("GEMINI_API_KEY") or "").strip() or None
         provider = os.getenv("MODEL_PROVIDER", "ollama").strip().lower()
         if provider not in ("mistral", "ollama", "gemini"):
             raise ValueError("MODEL_PROVIDER must be 'mistral', 'ollama', or 'gemini'")
@@ -208,7 +194,6 @@ class Config:
             max_tokens=env_int("MAX_TOKENS", 2048),
             num_ctx=env_int("OLLAMA_NUM_CTX", 8192),
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"),
-            ollama_keep_alive=(os.getenv("OLLAMA_KEEP_ALIVE", "30m").strip() or "30m"),
             gemini_base_url=os.getenv(
                 "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"
             ).rstrip("/"),
@@ -235,30 +220,10 @@ class Config:
             wake_sensitivity=max(0.0, min(1.0, env_float("WAKE_SENSITIVITY", 0.5))),
             whisper_model=(os.getenv("WHISPER_MODEL", "base").strip().lower() or "base"),
             whisper_language=(os.getenv("WHISPER_LANGUAGE", "en").strip() or "en"),
-            whisper_beam_size=max(1, min(10, env_int("WHISPER_BEAM_SIZE", 5))),
-            whisper_prompt=os.getenv(
-                "WHISPER_PROMPT", "KAI, Karthick, HUD, Ollama, Antigravity"
-            ).strip(),
-            vad_sensitivity=max(1.1, min(10.0, env_float("VAD_SENSITIVITY", 2.5))),
-            vad_silence_ms=max(200, min(5000, env_int("VAD_SILENCE_MS", 900))),
             tts_engine=(os.getenv("TTS_ENGINE", "piper").strip().lower() or "piper"),
             tts_voice=os.getenv("TTS_VOICE", "").strip(),
-            tts_rate=max(0.5, min(2.0, env_float("TTS_RATE", 1.0))),
-            tts_sentence_pause_ms=max(0, min(1000, env_int("TTS_SENTENCE_PAUSE_MS", 120))),
-            tts_pronunciations=os.getenv("TTS_PRONUNCIATIONS", "").strip(),
             mic_device=os.getenv("MIC_DEVICE", "").strip(),
             speaker_device=os.getenv("SPEAKER_DEVICE", "").strip(),
-            echo_tail_ms=(
-                max(0, min(5000, env_int("ECHO_TAIL_MS", 0)))
-                if os.getenv("ECHO_TAIL_MS", "").strip()
-                else None
-            ),
-            voice_style_prompt=os.getenv(
-                "VOICE_STYLE_PROMPT",
-                "Answer in one to three short spoken sentences. No markdown, no lists, no URLs. "
-                "If the answer is long, give the key point and say the rest is on screen.",
-            ).strip(),
-            voice_model=os.getenv("VOICE_MODEL", "").strip(),
             barge_in=env_bool("BARGE_IN", False),
             web_fetch_max_chars=env_int("WEB_FETCH_MAX_CHARS", 8000),
             max_tool_result_chars=env_int("MAX_TOOL_RESULT_CHARS", 4000),
@@ -292,12 +257,13 @@ class Config:
         if persona_path.exists():
             try:
                 data = json.loads(persona_path.read_text(encoding="utf-8"))
-                persona = Persona.from_dict(data)
-                if data.get("capabilities") == OLD_DEFAULT_CAPABILITIES:
-                    try:
-                        self.save_persona(persona)
-                    except OSError:
-                        pass
+                if isinstance(data, dict):
+                    persona = Persona.from_dict(data)
+                    if data.get("capabilities") == OLD_DEFAULT_CAPABILITIES:
+                        try:
+                            self.save_persona(persona)
+                        except OSError:
+                            pass
             except (OSError, json.JSONDecodeError):
                 pass
         return persona

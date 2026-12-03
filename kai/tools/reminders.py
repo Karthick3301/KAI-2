@@ -80,6 +80,15 @@ def parse_time_of_day(time_str: str) -> Tuple[int, int]:
     return hour, minute
 
 
+def _at_local_time(base: datetime, days: int, hour: int, minute: int, use_system_local: bool = False) -> datetime:
+    """Build a timezone-aware datetime `days` from `base` at `hour:minute` preserving local DST rules."""
+    target_date = base.date() + timedelta(days=days)
+    naive = datetime(target_date.year, target_date.month, target_date.day, hour, minute)
+    if use_system_local:
+        return naive.astimezone()
+    return naive.replace(tzinfo=base.tzinfo)
+
+
 def parse_reminder_time(
     in_minutes: Optional[Union[int, float, str]] = None,
     time_str: Optional[str] = None,
@@ -98,6 +107,7 @@ def parse_reminder_time(
     Returns:
         Absolute datetime when reminder is due.
     """
+    use_system_local = now is None or now.tzinfo is None
     if now is None:
         now = datetime.now().astimezone()
     elif now.tzinfo is None:
@@ -129,15 +139,13 @@ def parse_reminder_time(
 
     hour, minute = parse_time_of_day(raw_time)
 
-    # Target time on current reference date
-    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-
     if day_word == "tomorrow":
-        target += timedelta(days=1)
+        target = _at_local_time(now, 1, hour, minute, use_system_local)
     elif day_word in ("today", ""):
+        target = _at_local_time(now, 0, hour, minute, use_system_local)
         # If target is in the past relative to now, roll over to tomorrow
         if target <= now:
-            target += timedelta(days=1)
+            target = _at_local_time(now, 1, hour, minute, use_system_local)
     else:
         raise ValueError(f"Unsupported day specifier: '{day}'. Use 'today' or 'tomorrow'.")
 
@@ -156,6 +164,7 @@ def next_routine_occurrence(
         frequency: "daily" or "weekday".
         now: Reference datetime. Defaults to current local timezone-aware datetime.
     """
+    use_system_local = now is None or now.tzinfo is None
     if now is None:
         now = datetime.now().astimezone()
     elif now.tzinfo is None:
@@ -166,12 +175,12 @@ def next_routine_occurrence(
     if freq not in ("daily", "weekday"):
         raise ValueError(f"Unsupported routine frequency '{frequency}'. Must be 'daily' or 'weekday'.")
 
-    target_today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    target_today = _at_local_time(now, 0, hour, minute, use_system_local)
 
     if freq == "daily":
         if target_today > now:
             return target_today
-        return target_today + timedelta(days=1)
+        return _at_local_time(now, 1, hour, minute, use_system_local)
 
     # Weekday schedule (Monday=0 ... Friday=4, Saturday=5, Sunday=6)
     if now.weekday() < 5 and target_today > now:
@@ -179,11 +188,11 @@ def next_routine_occurrence(
 
     # Look ahead 1 to 7 days for the next weekday
     for day_offset in range(1, 8):
-        candidate = target_today + timedelta(days=day_offset)
+        candidate = _at_local_time(now, day_offset, hour, minute, use_system_local)
         if candidate.weekday() < 5:
             return candidate
 
-    return target_today + timedelta(days=1)
+    return _at_local_time(now, 1, hour, minute, use_system_local)
 
 
 @dataclass
@@ -249,76 +258,79 @@ class ReminderStore:
 
     def __init__(self, filepath: Union[str, Path]) -> None:
         self.path = Path(filepath)
+        self._lock = threading.RLock()
         self.reminders: Dict[str, Reminder] = {}
         self.routines: Dict[str, Routine] = {}
         self.load()
 
     def load(self) -> None:
         """Load state from JSON. Handles missing or corrupted files gracefully."""
-        self.reminders = {}
-        self.routines = {}
-        if not self.path.exists():
-            return
-
-        try:
-            content = self.path.read_text(encoding="utf-8")
-            if not content.strip():
+        with self._lock:
+            self.reminders = {}
+            self.routines = {}
+            if not self.path.exists():
                 return
-            data = json.loads(content)
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-            # Gracefully handle corrupted files by starting fresh
-            return
 
-        if isinstance(data, dict):
-            raw_rems = data.get("reminders", [])
-            if isinstance(raw_rems, list):
-                for item in raw_rems:
+            try:
+                content = self.path.read_text(encoding="utf-8")
+                if not content.strip():
+                    return
+                data = json.loads(content)
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                # Gracefully handle corrupted files by starting fresh
+                return
+
+            if isinstance(data, dict):
+                raw_rems = data.get("reminders", [])
+                if isinstance(raw_rems, list):
+                    for item in raw_rems:
+                        if isinstance(item, dict):
+                            rem = Reminder.from_dict(item)
+                            if rem:
+                                self.reminders[rem.id] = rem
+
+                raw_routs = data.get("routines", [])
+                if isinstance(raw_routs, list):
+                    for item in raw_routs:
+                        if isinstance(item, dict):
+                            rou = Routine.from_dict(item)
+                            if rou:
+                                self.routines[rou.id] = rou
+            elif isinstance(data, list):
+                # Backwards compatibility if stored as a bare list of reminders
+                for item in data:
                     if isinstance(item, dict):
                         rem = Reminder.from_dict(item)
                         if rem:
                             self.reminders[rem.id] = rem
 
-            raw_routs = data.get("routines", [])
-            if isinstance(raw_routs, list):
-                for item in raw_routs:
-                    if isinstance(item, dict):
-                        rou = Routine.from_dict(item)
-                        if rou:
-                            self.routines[rou.id] = rou
-        elif isinstance(data, list):
-            # Backwards compatibility if stored as a bare list of reminders
-            for item in data:
-                if isinstance(item, dict):
-                    rem = Reminder.from_dict(item)
-                    if rem:
-                        self.reminders[rem.id] = rem
-
     def save(self) -> None:
         """Safely write state to a temporary file then atomically replace."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = {
-            "version": 1,
-            "reminders": [r.to_dict() for r in self.reminders.values()],
-            "routines": [r.to_dict() for r in self.routines.values()],
-        }
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            data = {
+                "version": 1,
+                "reminders": [r.to_dict() for r in self.reminders.values()],
+                "routines": [r.to_dict() for r in self.routines.values()],
+            }
 
-        # Write to temp file in the same directory to ensure same filesystem for atomic os.replace
-        tmp_name = f"{self.path.name}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
-        tmp_path = self.path.parent / tmp_name
+            # Write to temp file in the same directory to ensure same filesystem for atomic os.replace
+            tmp_name = f"{self.path.name}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+            tmp_path = self.path.parent / tmp_name
 
-        try:
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_path, self.path)
-        except Exception:
-            if tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
-            raise
+            try:
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2, ensure_ascii=False)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, self.path)
+            except Exception:
+                if tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+                raise
 
     # ---------- Reminder Management ----------
     def add_reminder(
@@ -349,36 +361,41 @@ class ReminderStore:
             status="pending",
             routine_id=routine_id,
         )
-        self.reminders[rem_id] = reminder
-        self.save()
+        with self._lock:
+            self.reminders[rem_id] = reminder
+            self.save()
         return reminder
 
     def get_reminder(self, reminder_id: str) -> Optional[Reminder]:
-        return self.reminders.get(reminder_id)
+        with self._lock:
+            return self.reminders.get(reminder_id)
 
     def list_reminders(self, include_fired: bool = False) -> List[Reminder]:
         """List reminders sorted chronologically by due time."""
-        rems = list(self.reminders.values())
+        with self._lock:
+            rems = list(self.reminders.values())
         if not include_fired:
             rems = [r for r in rems if r.status == "pending"]
         return sorted(rems, key=lambda r: r.due_timestamp)
 
     def delete_reminder(self, reminder_id: str) -> bool:
         """Delete reminder by ID. Returns True if found and deleted."""
-        if reminder_id in self.reminders:
-            del self.reminders[reminder_id]
-            self.save()
-            return True
-        return False
+        with self._lock:
+            if reminder_id in self.reminders:
+                del self.reminders[reminder_id]
+                self.save()
+                return True
+            return False
 
     def update_reminder_status(self, reminder_id: str, status: str) -> bool:
         """Update status ('pending', 'fired', 'missed'). Returns True if updated."""
-        rem = self.reminders.get(reminder_id)
-        if rem:
-            rem.status = status
-            self.save()
-            return True
-        return False
+        with self._lock:
+            rem = self.reminders.get(reminder_id)
+            if rem:
+                rem.status = status
+                self.save()
+                return True
+            return False
 
     # ---------- Routine Management ----------
     def add_routine(
@@ -407,47 +424,53 @@ class ReminderStore:
             enabled=True,
             created_at=datetime.now().timestamp(),
         )
-        self.routines[routine_id] = routine
-        self.save()
+        with self._lock:
+            self.routines[routine_id] = routine
+            self.save()
         return routine
 
     def get_routine(self, routine_id: str) -> Optional[Routine]:
-        return self.routines.get(routine_id)
+        with self._lock:
+            return self.routines.get(routine_id)
 
     def list_routines(self) -> List[Routine]:
-        return sorted(self.routines.values(), key=lambda r: r.created_at)
+        with self._lock:
+            return sorted(self.routines.values(), key=lambda r: r.created_at)
 
     def toggle_routine(self, routine_id: str, enabled: Optional[bool] = None) -> Optional[Routine]:
-        routine = self.routines.get(routine_id)
-        if not routine:
-            return None
-        routine.enabled = not routine.enabled if enabled is None else bool(enabled)
-        if not routine.enabled:
-            # Remove any pending reminder generated by this routine
-            to_del = [rid for rid, rem in self.reminders.items() if rem.routine_id == routine_id and rem.status == "pending"]
-            for rid in to_del:
-                del self.reminders[rid]
-        self.save()
-        return routine
+        with self._lock:
+            routine = self.routines.get(routine_id)
+            if not routine:
+                return None
+            routine.enabled = not routine.enabled if enabled is None else bool(enabled)
+            if not routine.enabled:
+                # Remove any pending reminder generated by this routine
+                to_del = [rid for rid, rem in self.reminders.items() if rem.routine_id == routine_id and rem.status == "pending"]
+                for rid in to_del:
+                    del self.reminders[rid]
+            self.save()
+            return routine
 
     def delete_routine(self, routine_id: str) -> bool:
-        if routine_id in self.routines:
-            del self.routines[routine_id]
-            # Remove any pending reminders generated by this routine
-            to_del = [rid for rid, rem in self.reminders.items() if rem.routine_id == routine_id and rem.status == "pending"]
-            for rid in to_del:
-                del self.reminders[rid]
-            self.save()
-            return True
-        return False
+        with self._lock:
+            if routine_id in self.routines:
+                del self.routines[routine_id]
+                # Remove any pending reminders generated by this routine
+                to_del = [rid for rid, rem in self.reminders.items() if rem.routine_id == routine_id and rem.status == "pending"]
+                for rid in to_del:
+                    del self.reminders[rid]
+                self.save()
+                return True
+            return False
 
     def update_routine_last_run(self, routine_id: str, timestamp: float) -> bool:
-        routine = self.routines.get(routine_id)
-        if routine:
-            routine.last_run = timestamp
-            self.save()
-            return True
-        return False
+        with self._lock:
+            routine = self.routines.get(routine_id)
+            if routine:
+                routine.last_run = timestamp
+                self.save()
+                return True
+            return False
 
 
 def send_windows_toast(title: str, message: str) -> bool:
@@ -542,7 +565,7 @@ class ReminderScheduler:
         now_ts = now.timestamp()
         missed_events: List[Dict[str, Any]] = []
 
-        with self._lock:
+        with self._lock, self.store._lock:
             for rem in list(self.store.reminders.values()):
                 if rem.status == "pending" and rem.due_timestamp < now_ts:
                     diff_seconds = max(0.0, now_ts - rem.due_timestamp)
@@ -588,7 +611,7 @@ class ReminderScheduler:
         elif now.tzinfo is None:
             now = now.astimezone()
 
-        with self._lock:
+        with self._lock, self.store._lock:
             for routine in self.store.list_routines():
                 if not routine.enabled:
                     continue
@@ -616,7 +639,7 @@ class ReminderScheduler:
         now_ts = now.timestamp()
         fired_events: List[Dict[str, Any]] = []
 
-        with self._lock:
+        with self._lock, self.store._lock:
             # Ensure routine instances are scheduled
             self.ensure_routine_reminders(now)
 

@@ -86,7 +86,8 @@ class ChatStore:
             path = self.meta_path(chat_id)
             if not path.exists():
                 return {}
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
         except (ValueError, OSError, json.JSONDecodeError):
             return {}
 

@@ -281,7 +281,7 @@ class KaiState:
             notifications=self.notification_queue,
             on_notify=self._on_reminder_notify,
         )
-        self._voice_lock = threading.Lock()
+        self._voice_lock = threading.RLock()
         self.voice_enabled = bool(getattr(getattr(assistant, "app_config", None), "voice_enabled", False))
         self.voice_pipeline: Optional[Any] = None
 
@@ -348,11 +348,11 @@ class KaiState:
         with self._voice_lock:
             if self.voice_pipeline is not None:
                 return self.voice_pipeline
-            from voice.audio import EnergyVAD, SoundDeviceRecorder
+            from voice.audio import EnergyVAD, SoundDeviceRecorder, describe_mic_device, parse_device_setting
             from voice.pipeline import VoicePipeline
             from voice.state import VoiceStateMachine
             from voice.stt import FasterWhisperSTT
-            from voice.tts import SoundDevicePlayer, create_tts_engine, parse_pronunciations
+            from voice.tts import SoundDevicePlayer, create_tts_engine
             from voice.wake import create_wake_detector
 
             cfg = getattr(self.assistant, "app_config", None)
@@ -360,38 +360,18 @@ class KaiState:
             wake_sens = float(getattr(cfg, "wake_sensitivity", 0.5))
             whisper_model = getattr(cfg, "whisper_model", "base")
             whisper_lang = getattr(cfg, "whisper_language", "en")
-            whisper_beam_size = int(getattr(cfg, "whisper_beam_size", 5))
-            whisper_prompt = str(getattr(cfg, "whisper_prompt", "KAI, Karthick, HUD, Ollama, Antigravity"))
-            vad_sensitivity = float(getattr(cfg, "vad_sensitivity", 2.5))
-            vad_silence_ms = int(getattr(cfg, "vad_silence_ms", 900))
             tts_engine_name = getattr(cfg, "tts_engine", "piper")
             tts_voice = getattr(cfg, "tts_voice", "")
-            tts_rate = float(getattr(cfg, "tts_rate", 1.0))
-            tts_pause_ms = int(getattr(cfg, "tts_sentence_pause_ms", 120))
-            tts_pronunciations = parse_pronunciations(getattr(cfg, "tts_pronunciations", ""))
             mic_dev = getattr(cfg, "mic_device", "")
             spk_dev = getattr(cfg, "speaker_device", "")
             barge_in = bool(getattr(cfg, "barge_in", False))
+            print(f"[Voice] Pipeline configured with mic: {describe_mic_device(parse_device_setting(mic_dev))}")
 
-            stt = FasterWhisperSTT(
-                model_size=whisper_model,
-                language=whisper_lang,
-                beam_size=whisper_beam_size,
-                initial_prompt=whisper_prompt,
-            )
+            stt = FasterWhisperSTT(model_size=whisper_model, language=whisper_lang)
             wake = create_wake_detector(wake_model, sensitivity=wake_sens, stt_engine=stt)
-            vad = EnergyVAD(
-                silence_duration_s=vad_silence_ms / 1000.0,
-                sensitivity=vad_sensitivity,
-            )
-            recorder = SoundDeviceRecorder(device=mic_dev, vad=vad)
-            tts = create_tts_engine(
-                tts_engine_name,
-                voice=tts_voice,
-                rate=tts_rate,
-                pronunciations=tts_pronunciations,
-            )
-            player = SoundDevicePlayer(device=spk_dev, sentence_pause_ms=tts_pause_ms)
+            recorder = SoundDeviceRecorder(device=mic_dev, vad=EnergyVAD())
+            tts = create_tts_engine(tts_engine_name, voice=tts_voice)
+            player = SoundDevicePlayer(device=spk_dev)
             sm = VoiceStateMachine(barge_in=barge_in)
 
             def _on_transcript(role: str, text: str) -> None:
@@ -416,11 +396,8 @@ class KaiState:
                 language=whisper_lang,
                 mic_device=mic_dev,
                 on_transcript=_on_transcript,
-                echo_tail_ms=getattr(cfg, "echo_tail_ms", None),
+                assistant_lock=self.busy,
             )
-            for notice in (getattr(recorder, "fallback_notice", ""), getattr(player, "fallback_notice", "")):
-                if notice:
-                    _on_transcript("system", notice)
             return self.voice_pipeline
 
     def get_voice_state(self) -> Dict[str, Any]:
@@ -433,23 +410,16 @@ class KaiState:
             else:
                 state_val = pipe.state.value
                 muted_val = pipe.state_machine.muted
-            timing = (
-                pipe.get_timing_summary()
-                if pipe is not None and hasattr(pipe, "get_timing_summary")
-                else {"last_turn": None, "recent_turns": []}
-            )
             return {
                 "enabled": bool(self.voice_enabled),
                 "state": state_val,
                 "muted": muted_val,
                 "barge_in": bool(getattr(cfg, "barge_in", False)),
-                "ptt_mode": bool(getattr(pipe, "ptt_mode", False)) if pipe is not None else False,
                 "mic_device": str(getattr(cfg, "mic_device", "")),
                 "speaker_device": str(getattr(cfg, "speaker_device", "")),
                 "tts_engine": str(getattr(cfg, "tts_engine", "piper")),
+                "tts_voice": str(getattr(cfg, "tts_voice", "")),
                 "wake_model": str(getattr(cfg, "wake_model", "hey_jarvis")),
-                "last_turn": timing.get("last_turn"),
-                "recent_turns": timing.get("recent_turns", []),
             }
 
     def control_voice(self, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -473,55 +443,49 @@ class KaiState:
             return self.get_voice_state()
 
         if action == "set_settings":
-            live_only = set(data.keys()) <= {"action", "barge_in", "ptt_mode"}
-            if cfg is not None:
-                if "tts_engine" in data and str(data["tts_engine"]).strip().lower() in ("piper", "edge", "legacy"):
-                    cfg.tts_engine = str(data["tts_engine"]).strip().lower()
-                if "tts_voice" in data:
-                    cfg.tts_voice = str(data["tts_voice"] or "").strip()
-                if "wake_model" in data and str(data["wake_model"]).strip():
-                    cfg.wake_model = str(data["wake_model"]).strip()
-                if "barge_in" in data:
-                    cfg.barge_in = bool(data["barge_in"])
             with self._voice_lock:
+                if cfg is not None:
+                    if "tts_engine" in data and str(data["tts_engine"]).strip().lower() in ("piper", "edge", "legacy"):
+                        cfg.tts_engine = str(data["tts_engine"]).strip().lower()
+                    if "tts_voice" in data:
+                        cfg.tts_voice = str(data["tts_voice"] or "").strip()
+                    if "wake_model" in data and str(data["wake_model"]).strip():
+                        cfg.wake_model = str(data["wake_model"]).strip()
+                    if "barge_in" in data:
+                        cfg.barge_in = bool(data["barge_in"])
                 if self.voice_pipeline is not None:
-                    if live_only:
-                        if "barge_in" in data:
-                            self.voice_pipeline.state_machine.barge_in = bool(data["barge_in"])
-                        if "ptt_mode" in data:
-                            self.voice_pipeline.ptt_mode = bool(data["ptt_mode"])
-                    else:
-                        was_running = self.voice_enabled
-                        self.voice_pipeline.stop()
-                        self.voice_pipeline = None
-                        if was_running:
-                            self._ensure_voice_pipeline().start()
+                    was_running = self.voice_enabled
+                    self.voice_pipeline.stop()
+                    self.voice_pipeline = None
+                    if was_running:
+                        self._ensure_voice_pipeline().start()
             return self.get_voice_state()
 
         if action in ("enable", "disable", "toggle"):
-            target = (not self.voice_enabled) if action == "toggle" else (action == "enable")
-            if target:
-                self.voice_enabled = True
-                if cfg is not None:
-                    cfg.voice_enabled = True
-                pipe = self._ensure_voice_pipeline()
-                pipe.unmute()
-                pipe.start()
-            else:
-                self.voice_enabled = False
-                if cfg is not None:
-                    cfg.voice_enabled = False
-                with self._voice_lock:
+            with self._voice_lock:
+                target = (not self.voice_enabled) if action == "toggle" else (action == "enable")
+                if target:
+                    self.voice_enabled = True
+                    if cfg is not None:
+                        cfg.voice_enabled = True
+                    pipe = self._ensure_voice_pipeline()
+                    pipe.unmute()
+                    pipe.start()
+                else:
+                    self.voice_enabled = False
+                    if cfg is not None:
+                        cfg.voice_enabled = False
                     if self.voice_pipeline is not None:
                         self.voice_pipeline.stop()
             return self.get_voice_state()
 
         if action in ("mute", "unmute", "toggle_mute"):
-            pipe = self._ensure_voice_pipeline()
-            if action == "mute" or (action == "toggle_mute" and not pipe.state_machine.muted):
-                pipe.mute()
-            else:
-                pipe.unmute()
+            with self._voice_lock:
+                pipe = self._ensure_voice_pipeline()
+                if action == "mute" or (action == "toggle_mute" and not pipe.state_machine.muted):
+                    pipe.mute()
+                else:
+                    pipe.unmute()
             return self.get_voice_state()
 
         if action == "stop":
@@ -531,18 +495,15 @@ class KaiState:
             return self.get_voice_state()
 
         if action == "listen_once":
-            if not self.voice_enabled:
-                self.voice_enabled = True
-                if cfg is not None:
-                    cfg.voice_enabled = True
-            pipe = self._ensure_voice_pipeline()
-            pipe.unmute()
-            if getattr(pipe, "_thread", None) is None or not pipe._thread.is_alive():
-                pipe.start()
-            if hasattr(pipe, "trigger_listen_once"):
-                pipe.trigger_listen_once()
-            elif pipe.state_machine.can_listen():
-                threading.Thread(target=pipe.run_turn, daemon=True, name="kai-voice-once").start()
+            with self._voice_lock:
+                if not self.voice_enabled:
+                    self.voice_enabled = True
+                    if cfg is not None:
+                        cfg.voice_enabled = True
+                pipe = self._ensure_voice_pipeline()
+                pipe.unmute()
+                if pipe.state_machine.can_listen() and not pipe._turn_lock.locked():
+                    threading.Thread(target=pipe.run_turn, daemon=True, name="kai-voice-once").start()
             return self.get_voice_state()
 
         return self.get_voice_state()
@@ -570,7 +531,7 @@ class KaiState:
         self.chat_id = chat_id
         if self.store:
             self.store.prune_empty(keep=chat_id)
-        self.assistant.switch_chat(str(self.store.path(chat_id)))
+            self.assistant.switch_chat(str(self.store.path(chat_id)))
 
     def documents(self):
         """The ChatDocuments for the chat that is open right now."""
@@ -1012,13 +973,16 @@ class Handler(BaseHTTPRequestHandler):
             py_exe = Path(sys.executable)
             pyw_exe = py_exe.with_name("pythonw.exe")
             target = str(pyw_exe if pyw_exe.exists() else py_exe)
+            target_ps = target.replace("'", "''")
+            main_ps = str(root / "main.py").replace("'", "''").replace('"', '`"')
+            root_ps = str(root).replace("'", "''")
             ps = (
                 "$ws = New-Object -ComObject WScript.Shell; "
                 "$desk = [Environment]::GetFolderPath('Desktop'); "
                 "$sc = $ws.CreateShortcut((Join-Path $desk 'KAI.lnk')); "
-                f"$sc.TargetPath = '{target}'; "
-                f"$sc.Arguments = '\"{root / 'main.py'}\" --window --ui hud'; "
-                f"$sc.WorkingDirectory = '{root}'; "
+                f"$sc.TargetPath = '{target_ps}'; "
+                f"$sc.Arguments = '\"{main_ps}\" --window --ui hud'; "
+                f"$sc.WorkingDirectory = '{root_ps}'; "
                 "$sc.Description = 'KAI Tactical HUD'; "
                 "$sc.Save()"
             )
@@ -1222,12 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _chat(self, data: Dict[str, Any], regenerate: bool = False) -> None:
         message = str(data.get("message", "")).strip()
-        if regenerate:
-            # take back the last answer and ask the same question again
-            message = (self.state.assistant.undo_last_turn() or "").strip()
-            if not message:
-                return self._json({"error": "There is nothing to try again."}, 400)
-        else:
+        if not regenerate:
             if not message:
                 return self._json({"error": "Message is empty"}, 400)
             if len(message) > MAX_MESSAGE_CHARS:
@@ -1235,6 +1194,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.state.busy.acquire(blocking=False):
             return self._json({"error": "KAI is still answering. Wait a moment."}, 409)
         try:
+            if regenerate:
+                # take back the last answer and ask the same question again
+                message = (self.state.assistant.undo_last_turn() or "").strip()
+                if not message:
+                    return self._json({"error": "There is nothing to try again."}, 400)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")

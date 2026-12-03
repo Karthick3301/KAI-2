@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from desktop.registry import DesktopRegistry, RiskLevel, register_tool, registry as default_registry
@@ -108,6 +109,8 @@ def create_file(file_path: str, content: str = "") -> str:
     Create a new file with content in the allowed folder.
     Refuses if the file already exists.
     """
+    if not isinstance(file_path, str) or not file_path.strip():
+        return "Error: File path cannot be empty."
     cleaned = file_path.strip()
     try:
         path = resolve_safe_path(cleaned)
@@ -131,6 +134,8 @@ def move_file(source_path: str, destination_path: str, overwrite: bool = False) 
     """
     Move or rename a file within the allowed folder.
     """
+    if isinstance(overwrite, str):
+        overwrite = overwrite.strip().lower() in ("1", "true", "yes", "on")
     try:
         src = resolve_safe_path(source_path)
         dst = resolve_safe_path(destination_path)
@@ -142,20 +147,29 @@ def move_file(source_path: str, destination_path: str, overwrite: bool = False) 
 
     target = dst / src.name if dst.is_dir() else dst
 
+    if target.resolve() == src.resolve():
+        return f"Moved '{_get_relative_path(src)}' to '{_get_relative_path(target)}'"
+
     if target.exists() and not overwrite:
         return f"Error: Destination '{_get_relative_path(target)}' already exists."
 
+    backup_dir: Optional[Path] = None
+    backup_path: Optional[Path] = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists() and overwrite:
-            if target.is_dir():
-                shutil.rmtree(target)
-            else:
-                target.unlink()
+            backup_dir = Path(tempfile.mkdtemp(prefix=".kai_move_backup_", dir=target.parent))
+            backup_path = backup_dir / target.name
+            target.replace(backup_path)
         shutil.move(str(src), str(target))
         return f"Moved '{_get_relative_path(src)}' to '{_get_relative_path(target)}'"
     except Exception as exc:
+        if backup_path is not None and backup_path.exists() and not target.exists():
+            backup_path.replace(target)
         return f"Error: Failed to move '{source_path}' to '{destination_path}': {exc}"
+    finally:
+        if backup_dir is not None and backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def list_folder(folder_path: str = ".") -> str:
@@ -199,6 +213,8 @@ def delete_file(file_path: str) -> str:
     Move a file to the Windows Recycle Bin instead of deleting permanently.
     Refuses directories.
     """
+    if not isinstance(file_path, str) or not file_path.strip():
+        return "Error: File path cannot be empty."
     cleaned = file_path.strip()
     try:
         path = resolve_safe_path(cleaned)
@@ -234,6 +250,8 @@ def validate_open_file_args(args: Dict[str, Any]) -> Tuple[bool, str]:
     if not file_path or not isinstance(file_path, str) or not file_path.strip():
         return False, "Error: File path is required."
 
+    if not isinstance(file_path, str) or not file_path.strip():
+        return "Error: File path cannot be empty."
     cleaned = file_path.strip()
     try:
         path = resolve_safe_path(cleaned)
@@ -261,6 +279,8 @@ def open_file(file_path: str) -> str:
     if not valid:
         return err
 
+    if not isinstance(file_path, str) or not file_path.strip():
+        return "Error: File path cannot be empty."
     cleaned = file_path.strip()
     try:
         path = resolve_safe_path(cleaned)
