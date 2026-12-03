@@ -550,6 +550,53 @@ class WakeWordAndPipelineTests(unittest.TestCase):
         pipe.speak_text("Reminder: should not play after stop")
         self.assertEqual(tts.spoken_texts, [])
 
+    def test_web_control_voice_stop_and_disable_cancel_listen_once(self):
+        import threading
+        import time
+        from kai.web.web_server import KaiState
+
+        class BlockingRecorder:
+            def __init__(self):
+                self.started = threading.Event()
+                self.stopped = threading.Event()
+
+            def record_utterance(self, stop_event=None):
+                self.started.set()
+                while stop_event is not None and not stop_event.is_set():
+                    if self.stopped.wait(timeout=0.01):
+                        break
+                return None
+
+        class DummyAssistant:
+            app_config = make_config().app_config
+
+        for action in ("stop", "disable"):
+            with self.subTest(action=action):
+                rec = BlockingRecorder()
+                state = KaiState(DummyAssistant())
+                state.voice_pipeline = VoicePipeline(
+                    assistant=state.assistant,
+                    wake_detector=FakeWakeWordDetector(),
+                    recorder=rec,
+                    stt=FakeSTTEngine(),
+                    tts=FakeTTSEngine(),
+                    player=FakeAudioPlayer(),
+                )
+                state.control_voice({"action": "listen_once"})
+                self.assertTrue(rec.started.wait(timeout=2.0))
+                self.assertEqual(state.get_voice_state()["state"], "listening")
+
+                state.control_voice({"action": action})
+                # Wait briefly for kai-voice-once thread to exit run_turn
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and state.get_voice_state()["state"] == "listening":
+                    time.sleep(0.01)
+                st = state.get_voice_state()
+                self.assertEqual(st["state"], "idle")
+                if action == "disable":
+                    self.assertFalse(st["enabled"])
+                rec.stopped.set()
+
 
 if __name__ == "__main__":
     unittest.main()

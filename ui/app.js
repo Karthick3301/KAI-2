@@ -1421,6 +1421,8 @@ $("vTest").onclick = () => {
 };
 try { if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = () => { if (dlg.open) fillVoices(); }; } catch (e) {}
 let serverVoiceState = { enabled: false, state: "idle", muted: false };
+let browserRecActive = false;
+let serverListenActive = false;
 (function setupMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $("mic");
@@ -1437,12 +1439,28 @@ let serverVoiceState = { enabled: false, state: "idle", muted: false };
   }
   async function triggerServerListenOnce() {
     try {
-      setLive(true, "Listening (server mic)...");
+      serverListenActive = true;
+      setLive(true, "Listening (server mic)... click to stop");
       const res = await api("/api/voice", { action: "listen_once" });
-      if (res && res.state !== "listening") setLive(false);
+      if (res) {
+        serverVoiceState = res;
+        if (res.muted || res.state === "muted") {
+          serverListenActive = false;
+          setLive(false);
+        }
+      }
     } catch (e) {
+      serverListenActive = false;
       setLive(false);
     }
+  }
+  async function stopServerListen() {
+    serverListenActive = false;
+    setLive(false);
+    try {
+      const res = await api("/api/voice", { action: "stop" });
+      if (res) serverVoiceState = res;
+    } catch (e) {}
   }
   function startRec() {
     if (busy || rec) return;
@@ -1452,6 +1470,7 @@ let serverVoiceState = { enabled: false, state: "idle", muted: false };
     }
     finalText = "";
     rec = new SR(); rec.lang = "en-US"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+    browserRecActive = true;
     setLive(true, "Listening... click to stop");
     let fallbackTriggered = false;
     rec.onresult = (e) => {
@@ -1470,17 +1489,19 @@ let serverVoiceState = { enabled: false, state: "idle", muted: false };
         fallbackTriggered = true;
         try { rec.abort(); } catch (_) {}
         rec = null;
+        browserRecActive = false;
         triggerServerListenOnce();
         return;
       }
       if (err === "not-allowed") {
+        browserRecActive = false;
         setLive(false, "Microphone permission denied in browser");
       }
     };
     rec.onend = () => {
       clearListenTimer();
       const toSend = (finalText.trim() || input.value.trim());
-      rec = null; isHolding = false;
+      rec = null; isHolding = false; browserRecActive = false;
       if (!fallbackTriggered) {
         setLive(false);
         input.focus();
@@ -1492,17 +1513,17 @@ let serverVoiceState = { enabled: false, state: "idle", muted: false };
       clearListenTimer();
       listenTimer = setTimeout(() => { stopRec(); }, 10000);
     } catch (e) {
-      rec = null; setLive(false); isHolding = false; clearListenTimer();
+      rec = null; browserRecActive = false; setLive(false); isHolding = false; clearListenTimer();
     }
   }
   function stopRec() {
     clearListenTimer();
     if (rec) {
-      try { rec.stop(); } catch (e) { rec = null; setLive(false); isHolding = false; }
+      try { rec.stop(); } catch (e) { rec = null; browserRecActive = false; setLive(false); isHolding = false; }
     }
   }
   btn.addEventListener("pointerdown", () => {
-    if (busy || rec || serverVoiceState.enabled || !SR) return;
+    if (busy || rec || serverListenActive || serverVoiceState.enabled || !SR) return;
     isHolding = false;
     suppressClick = false;
     clearHoldTimer();
@@ -1522,6 +1543,7 @@ let serverVoiceState = { enabled: false, state: "idle", muted: false };
       isHolding = false;
       stopRec();
     }
+    if (suppressClick) setTimeout(() => { suppressClick = false; }, 0);
   });
   window.addEventListener("pointercancel", () => {
     clearHoldTimer();
@@ -1529,16 +1551,24 @@ let serverVoiceState = { enabled: false, state: "idle", muted: false };
       isHolding = false;
       stopRec();
     }
+    suppressClick = false;
   });
   btn.addEventListener("click", () => {
     if (busy) return;
     if (suppressClick) { suppressClick = false; return; }
+    if (rec) {
+      stopRec();
+      return;
+    }
+    if (serverListenActive || serverVoiceState.state === "listening" || btn.classList.contains("live")) {
+      stopServerListen();
+      return;
+    }
     if (serverVoiceState.enabled || !SR) {
       triggerServerListenOnce();
       return;
     }
-    if (rec) stopRec();
-    else startRec();
+    startRec();
   });
 })();
 
@@ -1581,10 +1611,21 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
       muteBtn.textContent = vs.muted ? "Muted" : "Mute";
     }
     const micBtn = $("mic");
-    if (micBtn && vs.enabled) {
-      const listening = vs.state === "listening";
-      micBtn.classList.toggle("live", listening);
-      micBtn.setAttribute("aria-pressed", String(listening));
+    if (micBtn) {
+      if (vs.enabled) {
+        const listening = vs.state === "listening";
+        serverListenActive = listening;
+        micBtn.classList.toggle("live", listening);
+        micBtn.setAttribute("aria-pressed", String(listening));
+      } else {
+        serverListenActive = false;
+        if (!browserRecActive) {
+          micBtn.classList.remove("live");
+          micBtn.setAttribute("aria-pressed", "false");
+          micBtn.title = "Click to talk/stop, or hold to talk and release to send.";
+          micBtn.setAttribute("aria-label", "Speak instead of typing");
+        }
+      }
     }
   }
 
