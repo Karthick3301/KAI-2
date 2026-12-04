@@ -40,20 +40,29 @@ function clock() { return new Date().toLocaleTimeString([], { hour: "2-digit", m
 
 /* ---------- theme and colour ---------- */
 const THEMES = ["auto", "light", "dark"];
+let sharedAccentHex = "";
+let sharedVoiceUri = load("kai-voice") || "";
+let sharedMicDevice = "";
+let colorWheelCtl = null;
+
 function applyTheme(t) {
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   $("themeLabel").textContent = "Theme: " + t;
   $("themeUse").setAttribute("href", "#i-" + (t === "light" ? "sun" : t === "dark" ? "moon" : "auto"));
+  if (window.KaiSharedSettings) window.KaiSharedSettings.applyAccent(sharedAccentHex, "classic");
 }
-function applyAccent(a) {
-  if (a && a !== "peacock") document.documentElement.dataset.accent = a; else delete document.documentElement.dataset.accent;
-  const radio = document.querySelector('input[name="accent"][value="' + (a || "peacock") + '"]'); if (radio) radio.checked = true;
+function applyAccent(hex) {
+  sharedAccentHex = (window.KaiSharedSettings ? window.KaiSharedSettings.normalizeHex(hex) : hex) || "";
+  if (window.KaiSharedSettings) window.KaiSharedSettings.applyAccent(sharedAccentHex, "classic");
 }
 let theme = load("kai-theme") || "auto";
 applyTheme(THEMES.includes(theme) ? theme : "auto");
-applyAccent(load("kai-accent") || "peacock");
+try {
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (theme === "auto" && window.KaiSharedSettings) window.KaiSharedSettings.applyAccent(sharedAccentHex, "classic");
+  });
+} catch (e) {}
 $("themeBtn").onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % 3]; store("kai-theme", theme); applyTheme(theme); };
-document.querySelectorAll('input[name="accent"]').forEach((r) => r.addEventListener("change", () => { store("kai-accent", r.value); applyAccent(r.value); }));
 $("brandMark").appendChild(mark());
 
 /* ---------- safe markdown (DOM nodes only, never innerHTML) ---------- */
@@ -546,12 +555,27 @@ function setStatus(busyNow) {
     stText.textContent = busyNow ? "Thinking..." : (localInfo.local ? "Local" : "Cloud");
   }
 }
+function applySharedSettingsState(settings) {
+  if (!settings || typeof settings !== "object") return;
+  if ("accent_color" in settings) applyAccent(settings.accent_color || "");
+  if ("read_aloud" in settings) {
+    speakOn = Boolean(settings.read_aloud);
+    applySpeak();
+  }
+  if ("voice_uri" in settings) sharedVoiceUri = settings.voice_uri || "";
+  if ("reply_chime" in settings) jarvisSoundOn = Boolean(settings.reply_chime);
+  if ("mic_device" in settings) sharedMicDevice = settings.mic_device || "";
+}
+
 function render(state) {
   localInfo = { local: state.provider === "ollama", provider: state.provider, model: state.model };
   setStatus(busy);
   $("toolsBtn").setAttribute("aria-pressed", String(state.tools));
   $("toolsLabel").textContent = state.tools ? "Tools on" : "Tools off";
+  if (state.chat_title && $("chatTitle")) $("chatTitle").textContent = state.chat_title;
+  if (state.settings) applySharedSettingsState(state.settings);
   renderMemories(state);
+  if (typeof renderModalMemories === "function") renderModalMemories(state.memories || []);
   renderDocs(state);
   return state;
 }
@@ -940,51 +964,13 @@ $("memInput").addEventListener("keydown", async (e) => {
 });
 $("memClear").onclick = async () => { if (confirm("Delete all long-term memories?")) render(await api("/api/memory", { action: "clear" })); };
 
-/* ---------- JARVIS sound effects (Web Audio API) ---------- */
+/* ---------- Reply chime (Web Audio API) ---------- */
 let jarvisSoundOn = load("kai-sound") !== "off"; // default on
-let jarvisChimeCtx = null;
 
 function playJarvisChime(force) {
-  if (!jarvisSoundOn && !force) return;
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!jarvisChimeCtx || jarvisChimeCtx.state === "closed") {
-      jarvisChimeCtx = new AudioCtx();
-    }
-    const ctx = jarvisChimeCtx;
-    if (ctx.state === "suspended") ctx.resume();
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(587.33, now); // D5
-    osc.frequency.exponentialRampToValueAtTime(880, now + 0.08); // A5
-
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start(now);
-    osc.stop(now + 0.19);
-  } catch (e) {}
-}
-
-const sSoundEl = $("sSound");
-if (sSoundEl) {
-  sSoundEl.checked = jarvisSoundOn;
-  sSoundEl.onchange = () => {
-    jarvisSoundOn = sSoundEl.checked;
-    store("kai-sound", jarvisSoundOn ? "on" : "off");
-  };
-}
-const sSoundTestBtn = $("sSoundTest");
-if (sSoundTestBtn) {
-  sSoundTestBtn.onclick = () => playJarvisChime(true);
+  if (window.KaiSharedSettings) {
+    window.KaiSharedSettings.playReplyChime(jarvisSoundOn, force);
+  }
 }
 
 /* ---------- models switcher ---------- */
@@ -1002,7 +988,7 @@ async function loadModels() {
 
 function renderModelPickers(info) {
   const headerSel = $("headerModelSelect");
-  const modalSel = $("sModel");
+  const modalSel = $("kaiSetModel");
   if (!headerSel) return;
   headerSel.textContent = "";
   if (modalSel) modalSel.textContent = "";
@@ -1035,8 +1021,8 @@ function renderModelPickers(info) {
   headerSel.disabled = !canSwitch;
   if (modalSel) modalSel.disabled = !canSwitch;
   $("modelPickerWrap").style.display = opts.length ? "inline-flex" : "none";
-  if ($("sModelNote")) {
-    $("sModelNote").textContent = canSwitch
+  if ($("kaiSetModelNote")) {
+    $("kaiSetModelNote").textContent = canSwitch
       ? "Switch between local models or cloud providers on the fly."
       : "Provider: " + info.provider + ". Add API keys or Ollama models to enable switching.";
   }
@@ -1067,25 +1053,148 @@ $("headerModelSelect").onchange = async () => {
 };
 
 const dlg = $("settings");
-function fillSettings(s) { $("sName").value = s.name; $("sRole").value = s.role || ""; $("sTone").value = s.tone || ""; $("sInstr").value = s.instructions || ""; }
+const settingsMount = $("unifiedSettingsMount");
+if (settingsMount && window.KaiSharedSettings) {
+  settingsMount.innerHTML = window.KaiSharedSettings.buildSettingsMarkup();
+}
+
 function setMsg(t) { $("setMsg").textContent = t; }
+
+function renderModalMemories(facts) {
+  const list = $("kaiSetMemList");
+  if (!list) return;
+  list.textContent = "";
+  const items = Array.isArray(facts) ? facts : [];
+  if (!items.length) {
+    const empty = el("div", "kai-setting-note", "Nothing saved yet.");
+    list.appendChild(empty);
+    return;
+  }
+  items.forEach((fact, idx) => {
+    const row = el("div", "kai-memory-item");
+    row.appendChild(el("span", "kai-memory-text", fact));
+    const acts = el("div", "kai-memory-actions");
+    const editBtn = el("button", "btn ghost", "Edit");
+    editBtn.type = "button";
+    editBtn.style.cssText = "padding:2px 8px;font-size:11.5px;";
+    editBtn.onclick = async () => {
+      const next = prompt("Edit memory:", fact);
+      if (next === null || !next.trim()) return;
+      render(await api("/api/memory", { action: "edit", index: idx + 1, text: next.trim() }));
+    };
+    const delBtn = el("button", "btn ghost", "Delete");
+    delBtn.type = "button";
+    delBtn.style.cssText = "padding:2px 8px;font-size:11.5px;";
+    delBtn.onclick = async () => {
+      render(await api("/api/memory", { action: "remove", index: idx + 1 }));
+    };
+    acts.append(editBtn, delBtn);
+    row.appendChild(acts);
+    list.appendChild(row);
+  });
+}
+
+async function loadMicDevicesIntoModal() {
+  const sel = $("kaiSetMic");
+  if (!sel) return;
+  try {
+    const res = await fetch("/api/voice/devices", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const cur = String(data.mic_device || sharedMicDevice || "");
+    sel.textContent = "";
+    const defOpt = el("option", "", "Default Mic");
+    defOpt.value = "";
+    sel.appendChild(defOpt);
+    (data.inputs || []).forEach((d) => {
+      const opt = el("option", "", d.name + (d.default ? " (System Default)" : ""));
+      opt.value = String(d.index);
+      if (String(d.index) === cur) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  } catch (e) {}
+}
+
+function fillSettings(s) {
+  if ($("kaiSetName")) $("kaiSetName").value = s.name || "KAI";
+  if ($("kaiSetRole")) $("kaiSetRole").value = s.role || "";
+  if ($("kaiSetTone")) $("kaiSetTone").value = s.tone || "";
+  if ($("kaiSetInstr")) $("kaiSetInstr").value = s.instructions || "";
+  if (s.settings) applySharedSettingsState(s.settings);
+  if ($("kaiSetReadAloud")) $("kaiSetReadAloud").checked = speakOn;
+  if ($("kaiSetChime")) $("kaiSetChime").checked = jarvisSoundOn;
+  renderModalMemories(s.memories || []);
+  if (colorWheelCtl) colorWheelCtl.setHex(sharedAccentHex, false);
+}
+
+if (window.KaiSharedSettings) {
+  colorWheelCtl = window.KaiSharedSettings.bindColorWheel(
+    $("kaiSetColorWheel"),
+    $("kaiSetColorHex"),
+    $("kaiSetColorSwatch"),
+    $("kaiSetColorDefault"),
+    $("kaiSetColorError"),
+    (hex) => { applyAccent(hex); }
+  );
+}
+
+if ($("kaiSetMemAdd")) {
+  $("kaiSetMemAdd").onclick = async () => {
+    const inp = $("kaiSetMemInput");
+    const val = (inp ? inp.value : "").trim();
+    if (!val) return;
+    inp.value = "";
+    render(await api("/api/memory", { action: "add", text: val }));
+  };
+}
+if ($("kaiSetMemInput")) {
+  $("kaiSetMemInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("kaiSetMemAdd").click(); }
+  });
+}
+if ($("kaiSetMemClear")) {
+  $("kaiSetMemClear").onclick = async () => {
+    if (confirm("Delete all long-term memories?")) render(await api("/api/memory", { action: "clear" }));
+  };
+}
+if ($("kaiSetMicRefresh")) {
+  $("kaiSetMicRefresh").onclick = loadMicDevicesIntoModal;
+}
+if ($("kaiSetChimeTest")) {
+  $("kaiSetChimeTest").onclick = () => playJarvisChime(true);
+}
+
 $("setBtn").onclick = async () => {
-  setMsg(""); fillSettings(await api("/api/state")); fillVoices();
-  await loadModels();
-  if (sSoundEl) sSoundEl.checked = jarvisSoundOn;
+  setMsg("");
+  const st = await api("/api/state");
+  fillSettings(st);
+  fillVoices();
+  await Promise.all([loadModels(), loadMicDevicesIntoModal()]);
   dlg.showModal();
 };
 $("sClose").onclick = () => dlg.close();
 if ($("sCloseTop")) $("sCloseTop").onclick = () => dlg.close();
 async function savePersona(extra) {
-  const res = await api("/api/persona", Object.assign({ name: $("sName").value, role: $("sRole").value, tone: $("sTone").value, instructions: $("sInstr").value }, extra || {}));
+  const res = await api("/api/persona", Object.assign({
+    name: $("kaiSetName").value,
+    role: $("kaiSetRole").value,
+    tone: $("kaiSetTone").value,
+    instructions: $("kaiSetInstr").value,
+  }, extra || {}));
   if (res.error) { setMsg(res.error); return null; }
   render(res); fillSettings(res); if (log.querySelector(".empty")) showEmpty(localInfo); return res;
 }
 $("setForm").addEventListener("submit", async (e) => {
-  e.preventDefault(); if (!(await savePersona())) return;
-  const sel = $("sModel");
-  if (!sel.disabled && sel.value) {
+  e.preventDefault();
+  const hexRaw = $("kaiSetColorHex") ? $("kaiSetColorHex").value.trim() : "";
+  const normHex = window.KaiSharedSettings ? window.KaiSharedSettings.normalizeHex(hexRaw) : hexRaw;
+  if (hexRaw && normHex === null) {
+    setMsg("Enter a valid hex colour (e.g. #00d4ff).");
+    return;
+  }
+  if (!(await savePersona())) return;
+  const sel = $("kaiSetModel");
+  if (sel && !sel.disabled && sel.value) {
     try {
       const target = JSON.parse(sel.value);
       if (target.name !== localInfo.model || target.provider !== localInfo.provider) {
@@ -1094,11 +1203,26 @@ $("setForm").addEventListener("submit", async (e) => {
         render(res);
         await loadModels();
       }
-    } catch (e) {}
+    } catch (err) {}
   }
+  const nextReadAloud = $("kaiSetReadAloud") ? Boolean($("kaiSetReadAloud").checked) : speakOn;
+  const nextChime = $("kaiSetChime") ? Boolean($("kaiSetChime").checked) : jarvisSoundOn;
+  const nextVoice = $("kaiSetVoice") ? $("kaiSetVoice").value : sharedVoiceUri;
+  const nextMic = $("kaiSetMic") ? $("kaiSetMic").value : sharedMicDevice;
+  const settingsRes = await api("/api/settings", {
+    accent_color: normHex || "",
+    read_aloud: nextReadAloud,
+    voice_uri: nextVoice,
+    reply_chime: nextChime,
+    mic_device: nextMic,
+  });
+  if (settingsRes.error) { setMsg(settingsRes.error); return; }
+  render(settingsRes);
   setMsg("Saved."); setTimeout(() => dlg.close(), 500);
 });
-$("sReset").onclick = async () => { if (await savePersona({ reset: true })) setMsg("Persona reset to default."); };
+if ($("kaiSetReset")) {
+  $("kaiSetReset").onclick = async () => { if (await savePersona({ reset: true })) setMsg("Persona reset to default."); };
+}
 
 /* ---------- browser voice (Web Speech API, no server needed) ---------- */
 let speakOn = load("kai-speak") === "on";
@@ -1117,7 +1241,7 @@ function setSpeaking(active) {
 function chosenVoice() {
   try {
     if (!("speechSynthesis" in window)) return null;
-    const uri = load("kai-voice");
+    const uri = sharedVoiceUri || load("kai-voice");
     if (!uri) return null;
     return window.speechSynthesis.getVoices().find((v) => v.voiceURI === uri) || null;
   } catch (e) { return null; }
@@ -1309,9 +1433,9 @@ function findSentenceSplit(str, minLen) {
 
 function fillVoices() {
   try {
-    const sel = $("sVoice"); if (!sel) return;
+    const sel = $("kaiSetVoice"); if (!sel) return;
     const voices = ("speechSynthesis" in window) ? window.speechSynthesis.getVoices() : [];
-    const saved = load("kai-voice") || "";
+    const saved = sharedVoiceUri || load("kai-voice") || "";
     sel.textContent = "";
     const def = document.createElement("option"); def.value = ""; def.textContent = "Default (browser)"; sel.appendChild(def);
     const sorted = voices.slice().sort((a, b) => {
@@ -1410,16 +1534,31 @@ function speakReply(text) {
   speakChunk(text);
   speakFlush();
 }
-$("speak").onclick = () => { speakOn = !speakOn; store("kai-speak", speakOn ? "on" : "off"); applySpeak(); if (!speakOn) speakReset(); };
-applySpeak();
-$("sVoice").addEventListener("change", () => { store("kai-voice", $("sVoice").value || undefined); });
-$("vTest").onclick = () => {
-  store("kai-voice", $("sVoice").value || undefined);
-  speakReset();
-  const wasOn = speakOn; speakOn = true;
-  speakUtter("Hello, I am " + ($("sName").value || "KAI") + ". This is my voice.");
-  speakOn = wasOn;
+$("speak").onclick = async () => {
+  speakOn = !speakOn;
+  store("kai-speak", speakOn ? "on" : "off");
+  applySpeak();
+  if (!speakOn) speakReset();
+  await api("/api/settings", { read_aloud: speakOn });
 };
+applySpeak();
+if ($("kaiSetVoice")) {
+  $("kaiSetVoice").addEventListener("change", () => {
+    sharedVoiceUri = $("kaiSetVoice").value || "";
+    store("kai-voice", sharedVoiceUri || undefined);
+  });
+}
+if ($("kaiSetVoiceTest")) {
+  $("kaiSetVoiceTest").onclick = () => {
+    sharedVoiceUri = $("kaiSetVoice") ? $("kaiSetVoice").value : sharedVoiceUri;
+    store("kai-voice", sharedVoiceUri || undefined);
+    speakReset();
+    const wasOn = speakOn; speakOn = true;
+    const nm = $("kaiSetName") ? $("kaiSetName").value : "KAI";
+    speakUtter("Hello, I am " + (nm || "KAI") + ". This is my voice.");
+    speakOn = wasOn;
+  };
+}
 try { if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = () => { if (dlg.open) fillVoices(); }; } catch (e) {}
 
 /* ---------- Push-to-Talk Mic (server sounddevice + faster-whisper) ---------- */
@@ -1594,8 +1733,13 @@ input.addEventListener("keydown", (e) => {
 $("form").addEventListener("submit", (e) => { e.preventDefault(); send(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("memory").classList.remove("open"); closeSideOnMobile(); syncScrim(); } });
 
-api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loadModels(); })
-  .catch(() => { $("statusText").textContent = "server not reachable"; });
+api("/api/state").then(async (s) => {
+  if (window.KaiSharedSettings && s && s.settings) {
+    const migrated = await window.KaiSharedSettings.migrateLocalSettings(s.settings, (p) => api("/api/settings", p));
+    if (migrated && migrated.settings) s = migrated;
+  }
+  render(s); renderHistory(s); refreshChats(); loadModels();
+}).catch(() => { $("statusText").textContent = "server not reachable"; });
 
 /* ---------- Notification Polling (Reminders & Routines) ---------- */
 (function() {

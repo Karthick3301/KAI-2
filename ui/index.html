@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#0b6e8a">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/ui/shared-theme.css">
 <style>
   /* ---------- design tokens ---------- */
   :root {
@@ -15,6 +16,7 @@
     --ground: #edf1f3; --surface: #ffffff; --ink: #12212b; --muted: #5a6c77; --line: #d6dee3;
     --accent: hsl(var(--h) var(--s) 30%); --accent-ink: #ffffff;
     --accent-soft: hsl(var(--h) 45% 92%);
+    --accent-text: var(--accent);
     --amber: #e8a317; --amber-soft: #fff3d6; --amber-ink: #6b4a00;
     --shadow: 0 1px 2px rgba(18, 33, 43, .06), 0 8px 24px rgba(18, 33, 43, .06);
     --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", sans-serif;
@@ -26,6 +28,7 @@
       --ground: #0d1418; --surface: #141e24; --ink: #e6edf0; --muted: #8ca0ab; --line: #243139;
       --accent: hsl(var(--h) var(--s) 62%); --accent-ink: hsl(var(--h) 60% 8%);
       --accent-soft: hsl(var(--h) 35% 16%);
+      --accent-text: var(--accent);
       --amber: #f2b84b; --amber-soft: #2b2310; --amber-ink: #f2b84b;
       --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .3);
       color-scheme: dark;
@@ -35,6 +38,7 @@
     --ground: #0d1418; --surface: #141e24; --ink: #e6edf0; --muted: #8ca0ab; --line: #243139;
     --accent: hsl(var(--h) var(--s) 62%); --accent-ink: hsl(var(--h) 60% 8%);
     --accent-soft: hsl(var(--h) 35% 16%);
+    --accent-text: var(--accent);
     --amber: #f2b84b; --amber-soft: #2b2310; --amber-ink: #f2b84b;
     --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .3);
     color-scheme: dark;
@@ -325,7 +329,7 @@
   .msg.assistant li { margin-bottom: .25em; }
   .msg.assistant li > ul, .msg.assistant li > ol { margin: .25em 0 .1em; }
   .msg.assistant h4 { margin: .6em 0 .3em; font-size: 1em; }
-  .msg.assistant a { color: var(--accent); text-underline-offset: 2px; }
+  .msg.assistant a { color: var(--accent-text, var(--accent)); text-underline-offset: 2px; }
   .msg.assistant code { font-family: var(--mono); font-size: .9em; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
   .msg.assistant pre { margin: 0 0 .7em; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; white-space: pre; }
   .msg.assistant pre code { background: none; border: 0; padding: 0; }
@@ -729,61 +733,7 @@
       <button type="button" class="btn ghost" id="sCloseTop" aria-label="Close" style="padding:2px 8px; font-size:18px;">×</button>
     </div>
 
-    <!-- Card 1: Identity & Persona -->
-    <div class="setting-card">
-      <div class="setting-card-title">Identity & Persona</div>
-      <label for="sName" style="margin-top:0">Name</label>
-      <input class="field" id="sName" maxlength="40" required>
-      <label for="sRole">Role (what KAI is)</label>
-      <input class="field" id="sRole" maxlength="200">
-      <label for="sTone">Tone</label>
-      <input class="field" id="sTone" maxlength="100">
-      <label for="sInstr">Extra instructions (optional)</label>
-      <textarea class="field" id="sInstr" maxlength="2000" placeholder="e.g. Address me as Karthick, explain first principles..."></textarea>
-      <div style="display:flex; justify-content:flex-end; margin-top:4px;">
-        <button type="button" class="btn ghost" id="sReset" style="font-size:12px; padding:4px 10px;">Reset persona</button>
-      </div>
-    </div>
-
-    <!-- Card 2: AI Engine & Voice -->
-    <div class="setting-card">
-      <div class="setting-card-title">AI Engine & Speech</div>
-      <label for="sModel" style="margin-top:0">Model</label>
-      <select class="field" id="sModel"></select>
-      <p class="note" id="sModelNote" style="margin-top:4px; font-size:11.5px;"></p>
-      
-      <label for="sVoice">AI voice (browser speech)</label>
-      <div style="display:flex; gap:8px">
-        <select class="field" id="sVoice" style="flex:1"></select>
-        <button type="button" class="btn" id="vTest">Test</button>
-      </div>
-      <p class="note" style="margin-top:4px; font-size:11.5px;">Natural voices depend on voices installed in your browser/OS (e.g. Microsoft Online Natural).</p>
-      
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-top:8px; padding-top:10px; border-top:1px solid var(--line);">
-        <div>
-          <label for="sSound" style="margin:0 0 2px 0; font-weight:600; font-size:13px; color:var(--ink);">JARVIS HUD Sound</label>
-          <div class="note" style="margin:0; font-size:11px;">Futuristic audio chime on reply completion</div>
-        </div>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <button type="button" class="btn ghost" id="sSoundTest" style="padding:4px 8px; font-size:11.5px;">Test Chime</button>
-          <input type="checkbox" id="sSound" style="width:18px; height:18px; cursor:pointer;" checked>
-        </div>
-      </div>
-    </div>
-
-    <!-- Card 3: Appearance -->
-    <div class="setting-card">
-      <div class="setting-card-title">Appearance</div>
-      <fieldset style="border:0; padding:0; margin:0;">
-        <legend class="lbl" style="margin-top:0; font-size:12.5px;">Accent Colour</legend>
-        <div class="swatches" id="swatches" style="margin-top:6px;">
-          <label><input type="radio" name="accent" value="peacock"><span class="dot" style="--c:#0b6e8a"></span>Peacock</label>
-          <label><input type="radio" name="accent" value="marigold"><span class="dot" style="--c:#b87300"></span>Marigold</label>
-          <label><input type="radio" name="accent" value="plum"><span class="dot" style="--c:#8a3f7d"></span>Plum</label>
-          <label><input type="radio" name="accent" value="forest"><span class="dot" style="--c:#2f7d4f"></span>Forest</label>
-        </div>
-      </fieldset>
-    </div>
+    <div id="unifiedSettingsMount"></div>
 
     <div class="note" id="setMsg" role="status"></div>
     <div class="actions sticky">
@@ -794,6 +744,7 @@
 </dialog>
 
 <script src="/ui/render-md.js"></script>
+<script src="/ui/shared-settings.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
