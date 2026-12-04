@@ -476,6 +476,8 @@
   #attach { background: transparent; border: 0; color: var(--muted); }
   #attach:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
   .hint { max-width: 740px; margin: 8px auto 0; text-align: center; font-size: 12.5px; color: var(--muted); }
+  .mic-status { max-width: 740px; margin: 0 auto 6px; padding: 4px 12px; font-size: 12.5px; color: var(--accent); text-align: center; }
+  .mic-status.err { color: var(--danger, #e05252); }
 
   /* ---------- Sleek Custom Scrollbars ---------- */
   * {
@@ -662,8 +664,6 @@
       <a href="/hud" class="btn ghost" id="hudSwitchBtn" title="Switch to Tactical HUD Interface" aria-label="Switch to HUD" style="text-decoration:none; display:inline-flex; align-items:center; gap:5px; font-weight:600; color:var(--accent);"><span>HUD UI ↗</span></a>
       <button class="btn ghost" id="exportBtn" type="button" title="Export this chat as Markdown (.md)" aria-label="Export conversation"><svg class="i"><use href="#i-download"/></svg><span class="sr">Export</span><span class="export-label" style="margin-left:5px">Export</span></button>
       <button class="btn" id="toolsBtn" type="button" aria-pressed="true" title="Let KAI use tools: search, files, time, memory"><svg class="i"><use href="#i-tools"/></svg><span class="sr">Tools</span><span id="toolsLabel" style="margin-left:6px">Tools on</span></button>
-      <button class="btn" id="voiceBtn" type="button" aria-pressed="false" title="Toggle hands-free voice mode">Voice off</button>
-      <button class="btn" id="muteBtn" type="button" aria-pressed="false" title="Mute/Unmute mic (F4)">Mute</button>
     </header>
     <div class="local-banner" id="localBanner">
       <span>Runs on this computer only — no sign-in. One chat at a time; a second tab waits.</span>
@@ -681,11 +681,12 @@
     <form id="form">
       <div class="docs" id="docs"></div>
       <div class="chips-bar" id="chipsBar" role="region" aria-label="Suggested follow-ups"></div>
+      <div class="mic-status" id="micStatus" role="status" aria-live="polite" hidden></div>
       <div class="composer">
         <button type="button" class="btn round" id="attach" title="Attach a document (PDF, Word, text) and ask about it" aria-label="Attach a document"><svg class="i"><use href="#i-plus"/></svg></button>
         <input type="file" id="file" hidden accept=".pdf,.docx,.txt,.md,.csv,.json,.log,.py,.js,.ts,.html,.css,.java,.kt,.xml,.yaml,.yml,.ini,.toml,.sql,.c,.cpp,.h">
         <textarea id="input" rows="1" placeholder="Message KAI" aria-label="Message KAI" autofocus writingsuggestions="false" autocomplete="off" data-ms-editor="false" spellcheck="false"></textarea>
-        <button type="button" class="btn round" id="mic" title="Speak instead of typing" aria-label="Speak instead of typing" aria-pressed="false"><svg class="i"><use href="#i-mic"/></svg><span class="sr">Mic</span></button>
+        <button type="button" class="btn round" id="mic" title="Click to talk (push-to-talk)" aria-label="Click to talk (push-to-talk)" aria-pressed="false"><svg class="i"><use href="#i-mic"/></svg><span class="sr">Mic</span></button>
         <button type="button" class="btn round" id="speak" title="Read replies out loud" aria-label="Read replies out loud" aria-pressed="false"><svg class="i"><use href="#i-vol"/></svg><span class="sr">Speak</span></button>
         <button class="btn round" id="send" type="submit" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button>
         <button type="button" class="btn round danger" id="stop" title="Stop this reply" aria-label="Stop this reply" hidden><svg class="i"><use href="#i-stop"/></svg><span class="sr">Stop</span></button>

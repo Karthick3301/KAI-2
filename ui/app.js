@@ -893,6 +893,7 @@ if ($("bannerClose")) {
   };
 }
 $("newBtn").onclick = async () => {
+  resetMic(true);
   let s = await api("/api/chat/new", {});
   if (s.error) s = await api("/api/clear", {});
   if (s.error) return;
@@ -1420,155 +1421,159 @@ $("vTest").onclick = () => {
   speakOn = wasOn;
 };
 try { if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = () => { if (dlg.open) fillVoices(); }; } catch (e) {}
-let serverVoiceState = { enabled: false, state: "idle", muted: false };
-let browserRecActive = false;
-let serverListenActive = false;
+
+/* ---------- Push-to-Talk Mic (server sounddevice + faster-whisper) ---------- */
+let micState = "idle"; // "idle" | "listening" | "transcribing"
+let micSessionToken = 0;
+let micMaxTimer = 0;
+let micNoticeTimer = 0;
+
+function setMicStatus(text, isError = false, autoHideMs = 0) {
+  const box = $("micStatus");
+  if (micNoticeTimer) { clearTimeout(micNoticeTimer); micNoticeTimer = 0; }
+  if (!box) return;
+  if (!text) {
+    box.textContent = "";
+    box.classList.remove("err");
+    box.hidden = true;
+    return;
+  }
+  box.textContent = text;
+  box.classList.toggle("err", Boolean(isError));
+  box.hidden = false;
+  if (autoHideMs > 0) {
+    micNoticeTimer = setTimeout(() => {
+      if (micState === "idle") setMicStatus("");
+    }, autoHideMs);
+  }
+}
+
+function resetMic(stopServer = false) {
+  const wasListening = micState === "listening";
+  micSessionToken++;
+  if (micMaxTimer) { clearTimeout(micMaxTimer); micMaxTimer = 0; }
+  micState = "idle";
+  const btn = $("mic");
+  if (btn) {
+    btn.disabled = false;
+    btn.classList.remove("live");
+    btn.setAttribute("aria-pressed", "false");
+    btn.title = "Click to talk (push-to-talk)";
+    btn.setAttribute("aria-label", "Click to talk (push-to-talk)");
+  }
+  setMicStatus("");
+  if (stopServer && wasListening) {
+    fetch("/api/voice/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }).catch(() => {});
+  }
+}
+
 (function setupMic() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $("mic");
   if (!btn) return;
-  btn.title = "Click to talk/stop, or hold to talk and release to send.";
-  let rec = null, finalText = "", isHolding = false, suppressClick = false, listenTimer = 0, holdTimer = 0;
-  function clearListenTimer() { if (listenTimer) { clearTimeout(listenTimer); listenTimer = 0; } }
-  function clearHoldTimer() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; } }
-  function setLive(on, label) {
-    btn.classList.toggle("live", on);
-    btn.setAttribute("aria-pressed", String(on));
-    btn.title = label || (on ? "Listening... click to stop" : "Click to talk/stop, or hold to talk and release to send.");
-    btn.setAttribute("aria-label", label || (on ? "Stop listening" : "Speak instead of typing"));
+  const MAX_RECORD_MS = 120000;
+
+  async function postVoice(path) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || data.error) {
+      throw new Error(data.error || `Request failed (HTTP ${res.status})`);
+    }
+    return data;
   }
-  async function triggerServerListenOnce() {
+
+  function appendTranscript(text) {
+    const spoken = String(text || "").trim();
+    if (!spoken) return;
+    const existing = input.value;
+    if (!existing) {
+      input.value = spoken;
+    } else if (/\s$/.test(existing)) {
+      input.value = existing + spoken;
+    } else {
+      input.value = existing + " " + spoken;
+    }
+    autosize();
+    input.focus();
+  }
+
+  async function startMic() {
+    if (busy || micState !== "idle") return;
+    const token = ++micSessionToken;
+    micState = "listening";
+    btn.classList.add("live");
+    btn.setAttribute("aria-pressed", "true");
+    btn.title = "Listening... click to stop";
+    btn.setAttribute("aria-label", "Stop recording");
+    setMicStatus("Listening...");
+
+    if (micMaxTimer) clearTimeout(micMaxTimer);
+    micMaxTimer = setTimeout(() => {
+      if (micState === "listening" && token === micSessionToken) {
+        stopMic();
+      }
+    }, MAX_RECORD_MS);
+
     try {
-      serverListenActive = true;
-      setLive(true, "Listening (server mic)... click to stop");
-      const res = await api("/api/voice", { action: "listen_once" });
-      if (res) {
-        serverVoiceState = res;
-        if (res.muted || res.state === "muted") {
-          serverListenActive = false;
-          setLive(false);
-        }
+      await postVoice("/api/voice/start");
+      if (token !== micSessionToken) {
+        fetch("/api/voice/stop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        }).catch(() => {});
       }
-    } catch (e) {
-      serverListenActive = false;
-      setLive(false);
+    } catch (err) {
+      if (token !== micSessionToken) return;
+      resetMic(false);
+      setMicStatus(err.message || "Could not start microphone.", true, 5000);
     }
   }
-  async function stopServerListen() {
-    serverListenActive = false;
-    setLive(false);
+
+  async function stopMic() {
+    if (micState !== "listening") return;
+    const token = micSessionToken;
+    if (micMaxTimer) { clearTimeout(micMaxTimer); micMaxTimer = 0; }
+    micState = "transcribing";
+    btn.disabled = true;
+    btn.classList.remove("live");
+    btn.setAttribute("aria-pressed", "false");
+    btn.title = "Transcribing...";
+    btn.setAttribute("aria-label", "Transcribing");
+    setMicStatus("Transcribing...");
+
     try {
-      const res = await api("/api/voice", { action: "stop" });
-      if (res) serverVoiceState = res;
-    } catch (e) {}
-  }
-  function startRec() {
-    if (busy || rec) return;
-    if (serverVoiceState.enabled || !SR) {
-      triggerServerListenOnce();
-      return;
-    }
-    finalText = "";
-    rec = new SR(); rec.lang = "en-US"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
-    browserRecActive = true;
-    setLive(true, "Listening... click to stop");
-    let fallbackTriggered = false;
-    rec.onresult = (e) => {
-      let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += t + " ";
-        else interim += t;
+      const data = await postVoice("/api/voice/stop");
+      if (token !== micSessionToken) return;
+      resetMic(false);
+      const text = String(data.text || "").trim();
+      if (text) {
+        appendTranscript(text);
+      } else {
+        setMicStatus("Didn't catch that", false, 3500);
       }
-      input.value = (finalText + interim).trim(); autosize();
-    };
-    rec.onerror = (e) => {
-      const err = e && e.error ? String(e.error) : "unknown";
-      clearListenTimer();
-      if (err === "network" || err === "audio-capture" || err === "service-not-allowed") {
-        fallbackTriggered = true;
-        try { rec.abort(); } catch (_) {}
-        rec = null;
-        browserRecActive = false;
-        triggerServerListenOnce();
-        return;
-      }
-      if (err === "not-allowed") {
-        browserRecActive = false;
-        setLive(false, "Microphone permission denied in browser");
-      }
-    };
-    rec.onend = () => {
-      clearListenTimer();
-      const toSend = (finalText.trim() || input.value.trim());
-      rec = null; isHolding = false; browserRecActive = false;
-      if (!fallbackTriggered) {
-        setLive(false);
-        input.focus();
-        if (toSend) { input.value = toSend; autosize(); send(); }
-      }
-    };
-    try {
-      rec.start();
-      clearListenTimer();
-      listenTimer = setTimeout(() => { stopRec(); }, 10000);
-    } catch (e) {
-      rec = null; browserRecActive = false; setLive(false); isHolding = false; clearListenTimer();
+    } catch (err) {
+      if (token !== micSessionToken) return;
+      resetMic(false);
+      setMicStatus(err.message || "Transcription failed.", true, 5000);
     }
   }
-  function stopRec() {
-    clearListenTimer();
-    if (rec) {
-      try { rec.stop(); } catch (e) { rec = null; browserRecActive = false; setLive(false); isHolding = false; }
-    }
-  }
-  btn.addEventListener("pointerdown", () => {
-    if (busy || rec || serverListenActive || serverVoiceState.enabled || !SR) return;
-    isHolding = false;
-    suppressClick = false;
-    clearHoldTimer();
-    holdTimer = setTimeout(() => {
-      holdTimer = 0;
-      if (!busy && !rec) {
-        isHolding = true;
-        suppressClick = true;
-        startRec();
-        if (rec) setLive(true, "Release to send");
-      }
-    }, 350);
-  });
-  window.addEventListener("pointerup", () => {
-    clearHoldTimer();
-    if (isHolding) {
-      isHolding = false;
-      stopRec();
-    }
-    if (suppressClick) setTimeout(() => { suppressClick = false; }, 0);
-  });
-  window.addEventListener("pointercancel", () => {
-    clearHoldTimer();
-    if (isHolding) {
-      isHolding = false;
-      stopRec();
-    }
-    suppressClick = false;
-  });
+
   btn.addEventListener("click", () => {
     if (busy) return;
-    if (suppressClick) { suppressClick = false; return; }
-    if (rec) {
-      stopRec();
-      return;
+    if (micState === "idle") {
+      startMic();
+    } else if (micState === "listening") {
+      stopMic();
     }
-    if (serverListenActive || serverVoiceState.state === "listening" || btn.classList.contains("live")) {
-      stopServerListen();
-      return;
-    }
-    if (serverVoiceState.enabled || !SR) {
-      triggerServerListenOnce();
-      return;
-    }
-    startRec();
   });
 })();
 
@@ -1592,65 +1597,10 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("memor
 api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loadModels(); })
   .catch(() => { $("statusText").textContent = "server not reachable"; });
 
-/* ---------- Notification Polling (Reminders, Routines, Voice Transcripts) ---------- */
+/* ---------- Notification Polling (Reminders & Routines) ---------- */
 (function() {
   const seenNotifIds = new Set();
   let firstPoll = true;
-  const voiceBtn = $("voiceBtn");
-  const muteBtn = $("muteBtn");
-
-  function renderVoiceControls(vs) {
-    if (!vs) return;
-    serverVoiceState = vs;
-    if (voiceBtn) {
-      voiceBtn.setAttribute("aria-pressed", String(Boolean(vs.enabled)));
-      voiceBtn.textContent = vs.enabled ? "Voice on" : "Voice off";
-    }
-    if (muteBtn) {
-      muteBtn.setAttribute("aria-pressed", String(Boolean(vs.muted)));
-      muteBtn.textContent = vs.muted ? "Muted" : "Mute";
-    }
-    const micBtn = $("mic");
-    if (micBtn) {
-      if (vs.enabled) {
-        const listening = vs.state === "listening";
-        serverListenActive = listening;
-        micBtn.classList.toggle("live", listening);
-        micBtn.setAttribute("aria-pressed", String(listening));
-      } else {
-        serverListenActive = false;
-        if (!browserRecActive) {
-          micBtn.classList.remove("live");
-          micBtn.setAttribute("aria-pressed", "false");
-          micBtn.title = "Click to talk/stop, or hold to talk and release to send.";
-          micBtn.setAttribute("aria-label", "Speak instead of typing");
-        }
-      }
-    }
-  }
-
-  async function voiceAction(action) {
-    try {
-      const res = await api("/api/voice", { action });
-      renderVoiceControls(res);
-    } catch (e) {}
-  }
-
-  if (voiceBtn) voiceBtn.onclick = () => voiceAction("toggle");
-  if (muteBtn) muteBtn.onclick = () => voiceAction("toggle_mute");
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "F4") {
-      e.preventDefault();
-      voiceAction("toggle_mute");
-    }
-  });
-
-  async function pollVoiceState() {
-    try {
-      const res = await fetch("/api/voice/state", { cache: "no-store" });
-      if (res.ok) renderVoiceControls(await res.json());
-    } catch (e) {}
-  }
 
   async function pollNotifications() {
     try {
@@ -1662,20 +1612,11 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
       for (const n of notifs) {
         if (!seenNotifIds.has(n.id)) {
           seenNotifIds.add(n.id);
-          if (n.type === "voice_transcript") {
-            if (!firstPoll) {
-              if (n.role === "user") addUser(n.text);
-              else {
-                addAssistant(n.text);
-                markLast();
-                scrollDown(true);
-              }
-            }
-            continue;
-          }
+          if (n.type === "voice_transcript") continue;
           if (!firstPoll || n.status === "missed") {
             if (n.status === "fired") {
               addAssistant(`🔔 Reminder: ${n.message}`);
+              if (speakOn) speakReply(`Reminder: ${n.message}`);
             } else if (n.status === "missed") {
               addNote(`⚠️ ${n.text}`);
             }
@@ -1687,7 +1628,5 @@ api("/api/state").then((s) => { render(s); renderHistory(s); refreshChats(); loa
   }
 
   setInterval(pollNotifications, 2500);
-  setInterval(pollVoiceState, 2000);
   pollNotifications();
-  pollVoiceState();
 })();
