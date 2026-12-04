@@ -635,6 +635,19 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self._json({"error": "Forbidden"}, 403)
 
+    def _serve_static(self, filename: str, content_type: str) -> None:
+        target = STATIC_DIR / filename
+        if not target.exists():
+            return self._json({"error": f"{filename} is missing"}, 404)
+        body = target.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
     # ---------- helpers ----------
     def _json(self, data: Any, status: int = 200) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -792,18 +805,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path in ("/render-md.js", "/ui/render-md.js"):
-            md_file = STATIC_DIR / "render-md.js"
-            if not md_file.exists():
-                return self._json({"error": "render-md.js is missing"}, 404)
-            body = md_file.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(body)
-            return
+            return self._serve_static("render-md.js", "application/javascript; charset=utf-8")
+        if path in ("/shared-theme.css", "/ui/shared-theme.css"):
+            return self._serve_static("shared-theme.css", "text/css; charset=utf-8")
+        if path in ("/shared-settings.js", "/ui/shared-settings.js"):
+            return self._serve_static("shared-settings.js", "application/javascript; charset=utf-8")
         if path == "/api/state":
             return self._json(self._snapshot())
         if path == "/api/chats":
