@@ -351,6 +351,79 @@ class WebServerTests(ServerCase):
         st = json.loads(data)
         self.assertEqual(st["tts_engine"], "legacy")
 
+    def test_push_to_talk_start_stop_and_errors(self):
+        from unittest import mock
+        import numpy as np
+        from voice.fakes import FakeSTTEngine
+
+        # 1. Missing sounddevice -> 503 with clear error
+        with mock.patch("voice.audio._import_sounddevice", return_value=None):
+            resp, data = self.request("POST", "/api/voice/start", {})
+            self.assertEqual(resp.status, 503)
+            self.assertIn("sounddevice", json.loads(data)["error"])
+
+        # 2. Missing faster-whisper -> 503 with clear error
+        with mock.patch("voice.audio._import_sounddevice", return_value=object()), \
+             mock.patch("voice.stt._import_faster_whisper", return_value=None):
+            resp, data = self.request("POST", "/api/voice/start", {})
+            self.assertEqual(resp.status, 503)
+            self.assertIn("faster-whisper", json.loads(data)["error"])
+
+        # 3. Mic open failure -> 503 with clear error
+        class FailingRecorder:
+            is_recording = False
+
+            def start(self):
+                return False
+
+            def stop(self):
+                return None
+
+            def cancel(self):
+                pass
+
+        self.server.state.ptt_recorder = FailingRecorder()
+        self.server.state.ptt_stt = FakeSTTEngine(["hello"])
+        resp, data = self.request("POST", "/api/voice/start", {})
+        self.assertEqual(resp.status, 503)
+        self.assertIn("microphone", json.loads(data)["error"].lower())
+
+        # 4. Stop when not recording -> clean empty text
+        resp, data = self.request("POST", "/api/voice/stop", {})
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"recording": False, "text": ""})
+
+        # 5. Full start -> stop flow passes assistant persona name as transcription hint
+        class WorkingRecorder:
+            def __init__(self, audio):
+                self._audio = audio
+                self.is_recording = False
+
+            def start(self):
+                self.is_recording = True
+                return True
+
+            def stop(self):
+                self.is_recording = False
+                return self._audio
+
+            def cancel(self):
+                self.is_recording = False
+
+        fake_stt = FakeSTTEngine(["Hey KAI, check my calendar"])
+        self.server.state.ptt_recorder = WorkingRecorder(np.full(3200, 0.1, dtype=np.float32))
+        self.server.state.ptt_stt = fake_stt
+        self.server.state.assistant.persona.name = "KAI"
+
+        resp, data = self.request("POST", "/api/voice/start", {})
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"recording": True})
+
+        resp, data = self.request("POST", "/api/voice/stop", {})
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(data), {"recording": False, "text": "Hey KAI, check my calendar"})
+        self.assertEqual(fake_stt.seen_prompts, ["Assistant name: KAI."])
+
     def test_chat_streams_tokens_and_events(self):
         resp, data = self.request("POST", "/api/chat", {"message": "hi"})
         evs = self.events(data)

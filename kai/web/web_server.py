@@ -284,6 +284,9 @@ class KaiState:
         self._voice_lock = threading.RLock()
         self.voice_enabled = bool(getattr(getattr(assistant, "app_config", None), "voice_enabled", False))
         self.voice_pipeline: Optional[Any] = None
+        self._ptt_lock = threading.Lock()
+        self.ptt_recorder: Optional[Any] = None
+        self.ptt_stt: Optional[Any] = None
 
     def record_activity(self, label: str, status: str = "ok", time_str: Optional[str] = None) -> Optional[Dict[str, Any]]:
         clean = _truncate_activity_label(label)
@@ -432,6 +435,10 @@ class KaiState:
                     cfg.mic_device = str(data.get("mic_device") or "").strip()
                 if "speaker_device" in data:
                     cfg.speaker_device = str(data.get("speaker_device") or "").strip()
+            with self._ptt_lock:
+                if self.ptt_recorder is not None:
+                    self.ptt_recorder.cancel()
+                    self.ptt_recorder = None
             with self._voice_lock:
                 if self.voice_pipeline is not None:
                     was_running = self.voice_enabled
@@ -508,6 +515,72 @@ class KaiState:
 
         return self.get_voice_state()
 
+    def _ensure_ptt_components(self) -> tuple[Any, Any]:
+        cfg = getattr(self.assistant, "app_config", None)
+        if self.ptt_recorder is None:
+            from voice.audio import PushToTalkRecorder
+            mic_dev = getattr(cfg, "mic_device", "")
+            self.ptt_recorder = PushToTalkRecorder(device=mic_dev)
+        if self.ptt_stt is None:
+            from voice.stt import FasterWhisperSTT
+            whisper_model = getattr(cfg, "whisper_model", "base")
+            whisper_lang = getattr(cfg, "whisper_language", "en")
+            self.ptt_stt = FasterWhisperSTT(model_size=whisper_model, language=whisper_lang)
+        return self.ptt_recorder, self.ptt_stt
+
+    def start_push_to_talk(self) -> tuple[int, Dict[str, Any]]:
+        with self._ptt_lock:
+            if self.ptt_recorder is None:
+                from voice.audio import _import_sounddevice
+                if _import_sounddevice() is None:
+                    return 503, {
+                        "error": "Microphone recording requires sounddevice. Install it with: pip install sounddevice",
+                        "recording": False,
+                    }
+            if self.ptt_stt is None:
+                from voice.stt import _import_faster_whisper
+                if _import_faster_whisper() is None:
+                    return 503, {
+                        "error": "Speech transcription requires faster-whisper. Install it with: pip install faster-whisper",
+                        "recording": False,
+                    }
+            rec, _stt = self._ensure_ptt_components()
+            if rec.is_recording:
+                return 409, {"error": "Recording is already in progress.", "recording": True}
+            if not rec.start():
+                return 503, {
+                    "error": "Could not open microphone. Check your mic device and permissions.",
+                    "recording": False,
+                }
+            return 200, {"recording": True}
+
+    def stop_push_to_talk(self) -> tuple[int, Dict[str, Any]]:
+        with self._ptt_lock:
+            rec = self.ptt_recorder
+            stt = self.ptt_stt
+            if rec is None or not rec.is_recording:
+                return 200, {"recording": False, "text": ""}
+            audio = rec.stop()
+            if stt is None:
+                from voice.stt import _import_faster_whisper
+                if _import_faster_whisper() is None:
+                    return 503, {
+                        "error": "Speech transcription requires faster-whisper. Install it with: pip install faster-whisper",
+                        "recording": False,
+                    }
+                _, stt = self._ensure_ptt_components()
+
+        if audio is None:
+            return 200, {"recording": False, "text": ""}
+
+        persona_name = str(getattr(getattr(self.assistant, "persona", None), "name", "") or "").strip()
+        hint = f"Assistant name: {persona_name}." if persona_name else None
+        try:
+            text = (stt.transcribe(audio, initial_prompt=hint) or "").strip()
+        except Exception as exc:
+            return 500, {"error": f"Transcription failed: {exc}", "recording": False}
+        return 200, {"recording": False, "text": text}
+
     def start_reminders(self) -> None:
         self.reminder_scheduler.start()
         if self.voice_enabled:
@@ -515,6 +588,9 @@ class KaiState:
 
     def stop_reminders(self) -> None:
         self.reminder_scheduler.stop()
+        with self._ptt_lock:
+            if self.ptt_recorder is not None:
+                self.ptt_recorder.cancel()
         with self._voice_lock:
             if self.voice_pipeline is not None:
                 self.voice_pipeline.stop()
@@ -868,6 +944,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/notifications/clear":
             self.state.notification_queue.clear()
             return self._json({"success": True})
+        if path == "/api/voice/start":
+            code, payload = self.state.start_push_to_talk()
+            return self._json(payload, code)
+        if path == "/api/voice/stop":
+            code, payload = self.state.stop_push_to_talk()
+            return self._json(payload, code)
         if path == "/api/voice":
             return self._json(self.state.control_voice(data))
         if path == "/api/shortcut":
