@@ -92,6 +92,23 @@ class NetworkErrorTests(unittest.TestCase):
         self.assertIn("Unexpected error", reply)
         self.assertEqual(roles(bot), ["user", "assistant"])
 
+    def test_streaming_closes_response_on_http_error_for_all_providers(self):
+        from unittest.mock import Mock
+
+        for provider in ("mistral", "ollama", "gemini"):
+            os.environ["MODEL_PROVIDER"] = provider
+            os.environ["MISTRAL_API_KEY"] = "fake"
+            os.environ["GEMINI_API_KEY"] = "fake"
+            bot = self.make_bot()
+            fake_resp = Mock()
+            fake_resp.status_code = 401
+            fake_resp.raise_for_status.side_effect = requests.exceptions.HTTPError("401", response=fake_resp)
+            A.request_with_retry = lambda *a, **k: fake_resp
+            with self.subTest(provider=provider):
+                with self.assertRaises(requests.exceptions.HTTPError):
+                    bot._complete_stream([{"role": "user", "content": "hi"}], None, None)
+                self.assertTrue(fake_resp.close.called, f"{provider} leaked streaming response")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -550,11 +550,11 @@ class Assistant:
                 stream=True,
                 on_event=on_event,
             )
-            response.raise_for_status()
-            response.encoding = "utf-8"
             content_parts: List[str] = []
             pending_calls: Dict[int, Dict[str, Any]] = {}
             try:
+                response.raise_for_status()
+                response.encoding = "utf-8"
                 for line in response.iter_lines(decode_unicode=True):
                     if is_cancelled and is_cancelled():
                         break
@@ -621,11 +621,11 @@ class Assistant:
                 payload["tools"] = tools
             url = f"{self.model_config.ollama_base_url}/api/chat"
             response = request_with_retry("POST", url, json=payload, timeout=120, stream=True, on_event=on_event)
-            response.raise_for_status()
-            response.encoding = "utf-8"
             content_parts = []
             ollama_calls: List[Dict[str, Any]] = []
             try:
+                response.raise_for_status()
+                response.encoding = "utf-8"
                 for line in response.iter_lines(decode_unicode=True):
                     if is_cancelled and is_cancelled():
                         break
@@ -677,12 +677,12 @@ class Assistant:
                 stream=True,
                 on_event=on_event,
             )
-            response.raise_for_status()
-            response.encoding = "utf-8"
             text_pieces: List[str] = []
             tool_calls: List[Dict[str, Any]] = []
             thought_signature: Optional[str] = None
             try:
+                response.raise_for_status()
+                response.encoding = "utf-8"
                 for line in response.iter_lines(decode_unicode=True):
                     if is_cancelled and is_cancelled():
                         break
