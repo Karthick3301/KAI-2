@@ -109,6 +109,31 @@ class NetworkErrorTests(unittest.TestCase):
                     bot._complete_stream([{"role": "user", "content": "hi"}], None, None)
                 self.assertTrue(fake_resp.close.called, f"{provider} leaked streaming response")
 
+    def test_mistral_streaming_tool_calls_index_null_does_not_crash_or_merge(self):
+        from unittest.mock import Mock
+
+        os.environ["MODEL_PROVIDER"] = "mistral"
+        os.environ["MISTRAL_API_KEY"] = "fake"
+        bot = self.make_bot()
+
+        fake_resp = Mock()
+        fake_resp.status_code = 200
+        fake_resp.iter_lines.return_value = [
+            "data: " + json.dumps({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "get_current_time", "arguments": "{}"}}]}}]}),
+            "data: " + json.dumps({"choices": [{"delta": {"tool_calls": [{"index": None, "id": "c2", "function": {"name": "get_current_date", "arguments": '{"tz":'}}]}}]}),
+            "data: " + json.dumps({"choices": [{"delta": {"tool_calls": [{"index": None, "function": {"arguments": '"UTC"}'}}]}}]}),
+            "data: " + json.dumps({"choices": [{"delta": {"tool_calls": [{"index": None, "id": "c3", "function": {"name": "calculate", "arguments": '{"expression":"1+1"}'}}]}}]}),
+            "data: [DONE]",
+        ]
+        A.request_with_retry = lambda *a, **k: fake_resp
+
+        result = bot._complete_stream([{"role": "user", "content": "hi"}], None, None)
+        calls = result["choices"][0]["message"]["tool_calls"]
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c["id"] for c in calls], ["c1", "c2", "c3"])
+        self.assertEqual([c["function"]["name"] for c in calls], ["get_current_time", "get_current_date", "calculate"])
+        self.assertEqual(calls[1]["function"]["arguments"], '{"tz":"UTC"}')
+
 
 if __name__ == "__main__":
     unittest.main()

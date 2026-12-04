@@ -575,8 +575,17 @@ class Assistant:
                             if on_token:
                                 on_token(piece)
                         for call_delta in delta.get("tool_calls") or []:
+                            raw_idx = call_delta.get("index")
+                            call_id = call_delta.get("id")
+                            if isinstance(raw_idx, int) and not isinstance(raw_idx, bool):
+                                slot_idx = raw_idx
+                            elif call_id:
+                                matched = next((k for k, v in pending_calls.items() if v["id"] == call_id), None)
+                                slot_idx = matched if matched is not None else (max(pending_calls.keys()) + 1 if pending_calls else 0)
+                            else:
+                                slot_idx = max(pending_calls.keys()) if pending_calls else 0
                             slot = pending_calls.setdefault(
-                                call_delta.get("index", 0),
+                                slot_idx,
                                 {"id": "", "name": "", "arguments": ""},
                             )
                             if call_delta.get("id"):
