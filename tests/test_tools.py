@@ -212,3 +212,45 @@ class ReminderToolTests(unittest.TestCase):
             self.assertNotIn("hallucinated_extra", called_args)
         finally:
             register_desktop_tools(False)
+
+
+class ListFilesTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from kai.tools import tools
+        self.tools = tools
+        self.old_root = tools.WORKSPACE_ROOT
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        tools.WORKSPACE_ROOT = self.tmp
+        (self.tmp / "a.py").write_text("print('a')", encoding="utf-8")
+        (self.tmp / "sub").mkdir()
+        (self.tmp / "sub" / "note.txt").write_text("hello", encoding="utf-8")
+
+    def tearDown(self):
+        import shutil
+        self.tools.WORKSPACE_ROOT = self.old_root
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_normal_patterns_still_work(self):
+        import json
+        py_files = json.loads(self.tools.list_files(pattern="*.py"))
+        self.assertEqual([f["path"] for f in py_files], ["a.py"])
+
+        txt_files = json.loads(self.tools.list_files(pattern="**/*.txt"))
+        self.assertEqual([f["path"] for f in txt_files], ["sub/note.txt"])
+
+    def test_parent_traversal_pattern_rejected_before_glob(self):
+        from pathlib import Path
+        from unittest import mock
+        with mock.patch.object(Path, "glob", side_effect=AssertionError("glob should not run")):
+            with self.assertRaises(ValueError):
+                self.tools.list_files(pattern="../../**/*")
+
+    def test_absolute_drive_pattern_rejected_before_glob(self):
+        from pathlib import Path
+        from unittest import mock
+        with mock.patch.object(Path, "glob", side_effect=AssertionError("glob should not run")):
+            with self.assertRaises(ValueError):
+                self.tools.list_files(pattern=r"C:\*")
+

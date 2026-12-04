@@ -16,7 +16,7 @@ import time
 from contextlib import contextmanager
 from urllib.parse import urljoin, urlparse
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Dict, List, Optional
 from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -218,12 +218,29 @@ def write_file(file_path: str, content: str, append: bool = False) -> str:
     return f"Wrote {len(content)} characters to {relative}"
 
 
+def _validate_glob_pattern(pattern: str) -> str:
+    """Reject absolute paths, drive letters, and parent-directory traversal in glob patterns."""
+    glob_pattern = (pattern or "*").strip() or "*"
+    if (
+        glob_pattern.startswith(("/", "\\"))
+        or PureWindowsPath(glob_pattern).drive
+        or PureWindowsPath(glob_pattern).is_absolute()
+        or PurePosixPath(glob_pattern).is_absolute()
+    ):
+        raise ValueError("Pattern must be relative to the workspace")
+    parts = glob_pattern.replace("\\", "/").split("/")
+    if ".." in parts:
+        raise ValueError("Pattern cannot contain '..' path traversal")
+    return glob_pattern
+
+
 def list_files(directory: str = ".", pattern: str = "*", max_results: int = 50) -> str:
+    glob_pattern = _validate_glob_pattern(pattern)
     path = resolve_workspace_path(directory or ".")
     if not path.is_dir():
         return json.dumps({"error": f"Directory not found: {directory}"})
     files = []
-    for entry in sorted(path.glob(pattern or "*")):
+    for entry in sorted(path.glob(glob_pattern)):
         if entry.name == ".gitkeep":
             continue
         try:
