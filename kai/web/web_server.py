@@ -689,12 +689,13 @@ class Handler(BaseHTTPRequestHandler):
     def _snapshot(self) -> Dict[str, Any]:
         a = self.state.assistant
         history = []
-        for msg in a.get_history():
+        for msg in list(a.get_history()):
             if msg.role in ("user", "assistant") and msg.content and not msg.tool_calls:
                 history.append({"role": msg.role, "content": msg.content})
+        chat_id = self.state.chat_id
         chat_title = (
-            self.state.store.title_for(self.state.chat_id)
-            if self.state.store and self.state.chat_id
+            self.state.store.title_for(chat_id)
+            if self.state.store and chat_id
             else "New chat"
         )
         return {
@@ -704,7 +705,7 @@ class Handler(BaseHTTPRequestHandler):
             "instructions": getattr(a.persona, "instructions", ""),
             "model": a.model_config.name,
             "provider": a.model_config.provider,
-            "chat_id": self.state.chat_id,
+            "chat_id": chat_id,
             "chat_title": chat_title,
             "busy": bool(self.state.busy.locked()),
             "docs": self.state.documents().summary(self.state.documents().load()),
@@ -869,7 +870,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.state.busy.release()
             return self._json(self._snapshot())
         if path == "/api/tools":
-            a.enable_tools(bool(data.get("enabled")))
+            if not self.state.busy.acquire(blocking=False):
+                return self._json({"error": "KAI is busy"}, 409)
+            try:
+                a.enable_tools(bool(data.get("enabled")))
+            finally:
+                self.state.busy.release()
             return self._json(self._snapshot())
         if path in ("/api/upload", "/api/docs/remove"):
             return self._docs(path, data)
@@ -882,24 +888,29 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/model":
             return self._set_model(data)
         if path == "/api/memory":
-            action = data.get("action")
-            if action == "add":
-                result = a.memory.add(str(data.get("text", ""))[:500])
-            elif action in ("edit", "update"):
-                try:
-                    result = a.memory.update(int(data.get("index")), str(data.get("text", ""))[:500])
-                except (TypeError, ValueError):
-                    return self._json({"error": "index must be a number"}, 400)
-            elif action == "remove":
-                try:
-                    result = a.memory.remove(int(data.get("index")))
-                except (TypeError, ValueError):
-                    return self._json({"error": "index must be a number"}, 400)
-            elif action == "clear":
-                result = a.memory.clear()
-            else:
-                return self._json({"error": "Unknown action"}, 400)
-            a.refresh_system_prompt()
+            if not self.state.busy.acquire(blocking=False):
+                return self._json({"error": "KAI is busy"}, 409)
+            try:
+                action = data.get("action")
+                if action == "add":
+                    result = a.memory.add(str(data.get("text", ""))[:500])
+                elif action in ("edit", "update"):
+                    try:
+                        result = a.memory.update(int(data.get("index")), str(data.get("text", ""))[:500])
+                    except (TypeError, ValueError):
+                        return self._json({"error": "index must be a number"}, 400)
+                elif action == "remove":
+                    try:
+                        result = a.memory.remove(int(data.get("index")))
+                    except (TypeError, ValueError):
+                        return self._json({"error": "index must be a number"}, 400)
+                elif action == "clear":
+                    result = a.memory.clear()
+                else:
+                    return self._json({"error": "Unknown action"}, 400)
+                a.refresh_system_prompt()
+            finally:
+                self.state.busy.release()
             snap = self._snapshot()
             snap["message"] = result
             return self._json(snap)

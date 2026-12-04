@@ -530,6 +530,99 @@ class WebServerTests(ServerCase):
             resp, _ = self.request("POST", "/api/model", {"name": "../evil"})
             self.assertEqual(resp.status, 400)
 
+    def test_tools_and_memory_return_409_while_chat_busy(self):
+        self.assertTrue(self.server.state.busy.acquire(blocking=False))
+        try:
+            resp, _ = self.request("POST", "/api/tools", {"enabled": False})
+            self.assertEqual(resp.status, 409)
+            self.assertTrue(self.assistant.tools_enabled)
+
+            resp, _ = self.request("POST", "/api/memory", {"action": "add", "text": "during busy"})
+            self.assertEqual(resp.status, 409)
+            self.assertEqual(self.assistant.memory.facts, ["likes tea"])
+        finally:
+            self.server.state.busy.release()
+
+    def test_state_confirm_and_stop_do_not_block_during_streaming_chat(self):
+        started = threading.Event()
+        release = threading.Event()
+        orig_chat = self.assistant.chat
+
+        def streaming_chat(msg, on_token=None, on_event=None, context=None, is_cancelled=None):
+            if on_token:
+                on_token("part1 ")
+            started.set()
+            if msg == "need_confirm":
+                ok = self.assistant.confirm("Allow write?")
+                return "Confirmed" if ok else "Denied"
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                if is_cancelled and is_cancelled():
+                    return "Stopped."
+                if on_token:
+                    on_token(".")
+                if release.wait(0.02):
+                    break
+            return "Done"
+
+        self.assistant.chat = streaming_chat
+        try:
+            # 1. Confirmation + non-blocking GET /api/state
+            result_box = {}
+            def run_confirm_chat():
+                result_box["resp"], result_box["data"] = self.request("POST", "/api/chat", {"message": "need_confirm"})
+
+            t = threading.Thread(target=run_confirm_chat, daemon=True)
+            t.start()
+            self.assertTrue(started.wait(timeout=3.0))
+
+            # Wait briefly for confirm event to be registered
+            deadline = time.monotonic() + 2.0
+            confirm_id = None
+            while time.monotonic() < deadline and not confirm_id:
+                with self.server.state.pending_lock:
+                    if self.server.state.pending:
+                        confirm_id = next(iter(self.server.state.pending))
+                if not confirm_id:
+                    time.sleep(0.02)
+            self.assertIsNotNone(confirm_id)
+
+            # GET /api/state must not freeze while chat is waiting on confirm
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+            conn.request("GET", "/api/state", headers={"Host": f"127.0.0.1:{self.port}"})
+            st_resp = conn.getresponse()
+            st_data = json.loads(st_resp.read())
+            conn.close()
+            self.assertEqual(st_resp.status, 200)
+            self.assertTrue(st_data["busy"])
+
+            # POST /api/confirm must unblock chat
+            c_resp, _ = self.request("POST", "/api/confirm", {"id": confirm_id, "allow": True})
+            self.assertEqual(c_resp.status, 200)
+            t.join(timeout=3.0)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(self.events(result_box["data"])[-1]["reply"], "Confirmed")
+
+            # 2. Stop/Interrupt via client disconnect aborts stream and releases busy
+            started.clear()
+            conn2 = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+            conn2.request(
+                "POST",
+                "/api/chat",
+                json.dumps({"message": "long_stream"}),
+                {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json"},
+            )
+            self.assertTrue(started.wait(timeout=3.0))
+            conn2.close()
+
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and self.server.state.busy.locked():
+                time.sleep(0.02)
+            self.assertFalse(self.server.state.busy.locked())
+        finally:
+            release.set()
+            self.assistant.chat = orig_chat
+
 
 class UploadTests(ServerCase):
 
