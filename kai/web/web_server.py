@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import threading
 import time
 import urllib.parse
@@ -42,6 +43,31 @@ MANIFEST = {
     "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}],
 }
 PERSONA_LIMITS = {"name": 40, "role": 200, "tone": 100, "instructions": 2000}
+HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+DEFAULT_UI_SETTINGS: Dict[str, Any] = {
+    "accent_color": "",
+    "read_aloud": False,
+    "voice_uri": "",
+    "reply_chime": True,
+    "mic_device": "",
+    "model": "",
+    "provider": "",
+}
+
+
+def normalize_hex_color(value: Any) -> Optional[str]:
+    """Validate and normalize a hex colour (#RGB or #RRGGBB -> #rrggbb). Empty string means default."""
+    if value is None:
+        return ""
+    raw = str(value).strip()
+    if not raw:
+        return ""
+    if not HEX_COLOR_RE.match(raw):
+        return None
+    if len(raw) == 4:
+        r, g, b = raw[1], raw[2], raw[3]
+        raw = f"#{r}{r}{g}{g}{b}{b}"
+    return raw.lower()
 
 
 def list_ollama_models(base_url: str) -> list:
@@ -258,7 +284,7 @@ def _format_tool_activity_label(tool_name: str, arguments: Optional[Dict[str, An
 class KaiState:
     """Everything the server shares: the assistant, a 'busy' lock and pending approvals."""
 
-    def __init__(self, assistant: Any, store: Any = None) -> None:
+    def __init__(self, assistant: Any, store: Any = None, settings_file: Optional[Path] = None) -> None:
         self.assistant = assistant
         self.store = store  # ChatStore, or None when saved chats are off
         self.chat_id: Optional[str] = None
@@ -284,6 +310,18 @@ class KaiState:
         self._ptt_lock = threading.Lock()
         self.ptt_recorder: Optional[Any] = None
         self.ptt_stt: Optional[Any] = None
+        self._settings_lock = threading.Lock()
+        app_settings_path = getattr(getattr(assistant, "app_config", None), "ui_settings_file", None)
+        if settings_file is not None:
+            self.settings_file: Optional[Path] = Path(settings_file)
+        elif app_settings_path:
+            self.settings_file = Path(app_settings_path)
+        elif store is not None:
+            self.settings_file = Path(store.folder).parent / "ui_settings.json"
+        else:
+            self.settings_file = None
+        self._ui_settings_raw: Dict[str, Any] = self._load_ui_settings()
+        self._apply_saved_startup_settings()
 
     def record_activity(self, label: str, status: str = "ok", time_str: Optional[str] = None) -> Optional[Dict[str, Any]]:
         clean = _truncate_activity_label(label)
@@ -337,15 +375,105 @@ class KaiState:
         devices["mic_device"] = str(getattr(cfg, "mic_device", ""))
         return devices
 
+    def _load_ui_settings(self) -> Dict[str, Any]:
+        if self.settings_file is None or not self.settings_file.exists():
+            return {}
+        try:
+            data = json.loads(self.settings_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _save_ui_settings(self) -> None:
+        if self.settings_file is None:
+            return
+        try:
+            self.settings_file.parent.mkdir(parents=True, exist_ok=True)
+            self.settings_file.write_text(
+                json.dumps(self._ui_settings_raw, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def _is_saved_model_available(self, provider: str, model_name: str) -> bool:
+        cfg = getattr(self.assistant, "config", None)
+        mc = getattr(self.assistant, "model_config", None)
+        if not provider or not model_name or mc is None:
+            return False
+        if provider == "gemini":
+            return bool(getattr(cfg, "gemini_api_key", None))
+        if provider == "mistral":
+            return bool(getattr(cfg, "mistral_api_key", None))
+        if provider == "ollama":
+            installed = list_ollama_models(getattr(mc, "ollama_base_url", "http://localhost:11434"))
+            return model_name in installed
+        return False
+
+    def _apply_saved_startup_settings(self) -> None:
+        raw = self._ui_settings_raw
+        app_cfg = getattr(self.assistant, "app_config", None)
+        if "mic_device" in raw and app_cfg is not None:
+            app_cfg.mic_device = str(raw.get("mic_device") or "").strip()
+
+        saved_provider = str(raw.get("provider") or "").strip().lower()
+        saved_model = str(raw.get("model") or "").strip()
+        mc = getattr(self.assistant, "model_config", None)
+        if saved_provider and saved_model and mc is not None:
+            if self._is_saved_model_available(saved_provider, saved_model):
+                mc.provider = saved_provider
+                mc.name = saved_model
+            else:
+                self.record_activity(
+                    f"Saved model {saved_model} unavailable; using {mc.name}",
+                    status="failed",
+                )
+
+    def get_ui_settings(self) -> Dict[str, Any]:
+        with self._settings_lock:
+            merged = dict(DEFAULT_UI_SETTINGS)
+            for key in DEFAULT_UI_SETTINGS:
+                if key in self._ui_settings_raw:
+                    merged[key] = self._ui_settings_raw[key]
+            merged["saved_keys"] = sorted(k for k in self._ui_settings_raw if k in DEFAULT_UI_SETTINGS)
+            return merged
+
+    def update_ui_settings(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        cleaned_updates: Dict[str, Any] = {}
+        if "accent_color" in updates:
+            norm = normalize_hex_color(updates.get("accent_color"))
+            if norm is None:
+                raise ValueError("Invalid hex colour (use #RRGGBB)")
+            cleaned_updates["accent_color"] = norm
+        if "read_aloud" in updates:
+            cleaned_updates["read_aloud"] = bool(updates.get("read_aloud"))
+        if "reply_chime" in updates:
+            cleaned_updates["reply_chime"] = bool(updates.get("reply_chime"))
+        if "voice_uri" in updates:
+            cleaned_updates["voice_uri"] = str(updates.get("voice_uri") or "").strip()[:200]
+        if "mic_device" in updates:
+            mic_val = str(updates.get("mic_device") or "").strip()[:200]
+            cleaned_updates["mic_device"] = mic_val
+            cfg = getattr(self.assistant, "app_config", None)
+            if cfg is not None:
+                cfg.mic_device = mic_val
+            with self._ptt_lock:
+                if self.ptt_recorder is not None:
+                    self.ptt_recorder.cancel()
+                    self.ptt_recorder = None
+        if "provider" in updates:
+            cleaned_updates["provider"] = str(updates.get("provider") or "").strip().lower()[:40]
+        if "model" in updates:
+            cleaned_updates["model"] = str(updates.get("model") or "").strip()[:120]
+
+        with self._settings_lock:
+            self._ui_settings_raw.update(cleaned_updates)
+            self._save_ui_settings()
+        return self.get_ui_settings()
+
     def set_mic_device(self, mic_device: str) -> Dict[str, Any]:
-        cfg = getattr(self.assistant, "app_config", None)
         cleaned = str(mic_device or "").strip()
-        if cfg is not None:
-            cfg.mic_device = cleaned
-        with self._ptt_lock:
-            if self.ptt_recorder is not None:
-                self.ptt_recorder.cancel()
-                self.ptt_recorder = None
+        self.update_ui_settings({"mic_device": cleaned})
         return {"mic_device": cleaned}
 
     def _ensure_ptt_components(self) -> tuple[Any, Any]:
@@ -570,6 +698,7 @@ class Handler(BaseHTTPRequestHandler):
             "tools": bool(a.tools_enabled),
             "desktop_control": bool(getattr(getattr(a, "app_config", None), "desktop_control", False)),
             "memories": list(a.memory.facts),
+            "settings": self.state.get_ui_settings(),
             "history": history,
         }
 
@@ -704,6 +833,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"routines": routs})
         if path == "/api/voice/devices":
             return self._json(self.state.get_voice_devices())
+        if path == "/api/settings":
+            return self._json(self.state.get_ui_settings())
         self._json({"error": "Not found"}, 404)
 
     # ---------- POST ----------
@@ -777,6 +908,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(payload, code)
         if path == "/api/voice/device":
             return self._json(self.state.set_mic_device(str(data.get("mic_device") or "")))
+        if path == "/api/settings":
+            return self._update_settings(data)
         if path == "/api/shortcut":
             return self._create_shortcut()
         if path == "/api/open-url":
@@ -1087,9 +1220,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             a.model_config.provider = provider
             a.model_config.name = name
+            self.state.update_ui_settings({"provider": provider, "model": name})
         finally:
             self.state.busy.release()
         return self._json(self._snapshot())
+
+    def _update_settings(self, data: Dict[str, Any]) -> None:
+        allowed = {k: data[k] for k in ("accent_color", "read_aloud", "voice_uri", "reply_chime", "mic_device") if k in data}
+        try:
+            updated = self.state.update_ui_settings(allowed)
+        except ValueError as exc:
+            return self._json({"error": str(exc)}, 400)
+        snap = self._snapshot()
+        snap["settings"] = updated
+        return self._json(snap)
 
     def _chat(self, data: Dict[str, Any], regenerate: bool = False) -> None:
         message = str(data.get("message", "")).strip()

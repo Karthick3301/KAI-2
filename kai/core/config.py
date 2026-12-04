@@ -17,6 +17,7 @@ from kai.paths import (
     MEMORY_FILE,
     PERSONA_FILE,
     ROOT,
+    UI_SETTINGS_FILE,
     WORKSPACE_DIR,
     migrate_from_env,
 )
@@ -146,6 +147,7 @@ class AppConfig:
     chat_history_file: str = str(CHAT_HISTORY_FILE)
     memory_file: str = str(MEMORY_FILE)
     persona_file: str = str(PERSONA_FILE)
+    ui_settings_file: str = str(UI_SETTINGS_FILE)
     workspace_dir: str = str(WORKSPACE_DIR)
     max_history_length: int = 100
     max_history_tokens: int = 12000
@@ -194,6 +196,7 @@ class Config:
             chat_history_file=env_path("CHAT_HISTORY_FILE", str(CHAT_HISTORY_FILE)),
             memory_file=env_path("MEMORY_FILE", str(MEMORY_FILE)),
             persona_file=env_path("PERSONA_FILE", str(PERSONA_FILE)),
+            ui_settings_file=env_path("UI_SETTINGS_FILE", str(UI_SETTINGS_FILE)),
             workspace_dir=env_path("WORKSPACE_DIR", str(WORKSPACE_DIR)),
             max_history_length=env_int("MAX_HISTORY_LENGTH", 100),
             max_history_tokens=env_int("MAX_HISTORY_TOKENS", 12000),

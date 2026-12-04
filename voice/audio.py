@@ -40,6 +40,39 @@ def _import_sounddevice():
         return None
 
 
+def _deduplicate_devices(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Collapse duplicate audio device entries (e.g. MME/DirectSound/WASAPI copies) by name."""
+    deduped: List[Dict[str, Any]] = []
+    norms: List[str] = []
+    for entry in entries:
+        norm = " ".join(str(entry.get("name", "")).split()).lower()
+        if not norm:
+            continue
+        matched_idx: Optional[int] = None
+        for i, existing in enumerate(norms):
+            if norm == existing or (len(norm) >= 28 and existing.startswith(norm)) or (len(existing) >= 28 and norm.startswith(existing)):
+                matched_idx = i
+                break
+        if matched_idx is None:
+            deduped.append(dict(entry))
+            norms.append(norm)
+        else:
+            prev = deduped[matched_idx]
+            is_default = bool(prev.get("default")) or bool(entry.get("default"))
+            # Prefer the default entry's index, or the longer (non-truncated) name
+            if entry.get("default") and not prev.get("default"):
+                deduped[matched_idx] = dict(entry)
+                norms[matched_idx] = norm
+            elif len(norm) > len(norms[matched_idx]) and not prev.get("default"):
+                deduped[matched_idx] = dict(entry)
+                norms[matched_idx] = norm
+            elif len(norm) > len(norms[matched_idx]) and prev.get("default"):
+                prev["name"] = entry["name"]
+                norms[matched_idx] = norm
+            deduped[matched_idx]["default"] = is_default
+    return deduped
+
+
 def list_audio_devices() -> Dict[str, List[Dict[str, Any]]]:
     """List available input and output audio devices. Returns empty lists if sounddevice is missing."""
     sd = _import_sounddevice()
@@ -58,7 +91,7 @@ def list_audio_devices() -> Dict[str, List[Dict[str, Any]]]:
                 outputs.append({"index": idx, "name": name, "default": idx == default_out})
     except Exception:
         pass
-    return {"inputs": inputs, "outputs": outputs}
+    return {"inputs": _deduplicate_devices(inputs), "outputs": _deduplicate_devices(outputs)}
 
 
 def parse_device_setting(value: Optional[str]) -> Optional[Union[int, str]]:

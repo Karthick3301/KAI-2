@@ -14,6 +14,16 @@ from typing import Any, Dict, List, Optional
 
 ID_PATTERN = re.compile(r"^[a-z0-9]{8,32}$")
 TITLE_CHARS = 48
+GREETING_PHRASES = {
+    "hi", "hello", "hey", "hiya", "yo", "sup", "hola", "namaste",
+    "good morning", "good afternoon", "good evening",
+    "hi kai", "hello kai", "hey kai",
+}
+
+
+def _is_greeting_only(text: str) -> bool:
+    cleaned = re.sub(r"[!.,?]+$", "", " ".join((text or "").split()).lower()).strip()
+    return cleaned in GREETING_PHRASES
 
 
 class ChatStore:
@@ -39,7 +49,7 @@ class ChatStore:
 
     # ---- reading ----
     def _chat_meta(self, path: Path, chat_id: str) -> tuple[str, int, float]:
-        first, count = "", 0
+        first, meaningful_first, count = "", "", 0
         last_time = 0.0
         try:
             with open(path, "r", encoding="utf-8") as handle:
@@ -53,8 +63,11 @@ class ChatStore:
                         last_time = max(last_time, float(ts))
                     if msg.get("role") == "user":
                         count += 1
+                        text = " ".join(str(msg.get("content") or "").split())
                         if not first:
-                            first = " ".join(str(msg.get("content") or "").split())
+                            first = text
+                        if not meaningful_first and text and not _is_greeting_only(text):
+                            meaningful_first = text
         except OSError:
             pass
 
@@ -70,7 +83,8 @@ class ChatStore:
                 except OSError:
                     updated = time.time()
 
-        return first, count, updated
+        title_source = meaningful_first or (f"Greeting: {first}" if first and _is_greeting_only(first) else first)
+        return title_source, count, updated
 
     def _first_user_text_and_count(self, path: Path) -> tuple[str, int]:
         first, count, _ = self._chat_meta(path, path.stem)
