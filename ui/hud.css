@@ -935,13 +935,68 @@ button.topbar-btn:disabled {
   filter: brightness(1.2);
 }
 
-.msg-body ul.md-list {
+.msg-body ul.md-list,
+.msg-body ol.md-list {
   margin: 4px 0 6px 16px;
   padding: 0;
 }
 
-.msg-body ul.md-list:last-child {
+.msg-body ul.md-list:last-child,
+.msg-body ol.md-list:last-child {
   margin-bottom: 0;
+}
+
+.msg-body h4 {
+  margin: 6px 0 4px;
+  font-size: 13px;
+  color: var(--accent-cyan);
+}
+
+.msg-body .code-box {
+  margin: 6px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: rgba(2, 9, 17, 0.85);
+  overflow: hidden;
+}
+
+.msg-body .code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.msg-body .code-lang {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.msg-body .code-copy-btn {
+  background: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  color: var(--accent-cyan);
+  font: inherit;
+  font-size: 10px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.msg-body .code-box pre.md-code-block {
+  margin: 0;
+  border: 0;
+}
+
+.msg-body .math-block {
+  margin: 6px 0;
+  padding: 6px 10px;
+  text-align: center;
+  background: rgba(var(--accent-cyan-rgb), 0.06);
+  border-radius: 3px;
 }
 
 .msg-body code {

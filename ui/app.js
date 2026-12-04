@@ -65,156 +65,12 @@ try {
 $("themeBtn").onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % 3]; store("kai-theme", theme); applyTheme(theme); };
 $("brandMark").appendChild(mark());
 
-/* ---------- safe markdown (DOM nodes only, never innerHTML) ---------- */
-const LATEX_MAP = {
-  "\\approx": "≈", "\\times": "×", "\\cdot": "·", "\\pm": "±", "\\mp": "∓",
-  "\\leq": "≤", "\\le": "≤", "\\geq": "≥", "\\ge": "≥", "\\neq": "≠",
-  "\\equiv": "≡", "\\sim": "∼", "\\propto": "∝", "\\infty": "∞",
-  "\\rightarrow": "→", "\\leftarrow": "←", "\\leftrightarrow": "↔", "\\to": "→",
-  "\\partial": "∂", "\\nabla": "∇", "\\hbar": "ℏ",
-  "\\alpha": "α", "\\beta": "β", "\\gamma": "γ", "\\delta": "δ",
-  "\\epsilon": "ε", "\\zeta": "ζ", "\\eta": "η", "\\theta": "θ",
-  "\\iota": "ι", "\\kappa": "κ", "\\lambda": "λ", "\\mu": "μ",
-  "\\nu": "ν", "\\xi": "ξ", "\\pi": "π", "\\rho": "ρ",
-  "\\sigma": "σ", "\\tau": "τ", "\\upsilon": "υ", "\\phi": "φ",
-  "\\chi": "χ", "\\psi": "ψ", "\\omega": "ω",
-  "\\Gamma": "Γ", "\\Delta": "Δ", "\\Theta": "Θ", "\\Lambda": "Λ",
-  "\\Xi": "Ξ", "\\Pi": "Π", "\\Sigma": "Σ", "\\Phi": "Φ",
-  "\\Psi": "Ψ", "\\Omega": "Ω",
-  "\\quad": "  ", "\\qquad": "    ", "\\,": " ", "\\;": " "
-};
-function formatMath(parent, expr) {
-  let s = (expr || "").trim();
-  s = s.replace(/\\(text|mathrm|mathbf)\{([^}]+)\}/g, "$2");
-  s = s.replace(/\\hat\{([^}]+)\}/g, "$1̂");
-  s = s.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, "($1 / $2)");
-  s = s.replace(/\\sqrt\{([^}]+)\}/g, "√($1)");
-  s = s.replace(/\\(left|right)(?=[(\[|\]).|\s]|$)/g, "");
-  for (const [k, v] of Object.entries(LATEX_MAP)) {
-    if (s.includes(k)) s = s.split(k).join(v);
-  }
-  const SCRIPT_RE = /(\^\{([^}]+)\}|\^([A-Za-z0-9+-]))|(_\{([^}]+)\}|_([A-Za-z0-9+-]))/g;
-  let last = 0, sm;
-  while ((sm = SCRIPT_RE.exec(s)) !== null) {
-    if (sm.index > last) parent.appendChild(document.createTextNode(s.slice(last, sm.index)));
-    if (sm[1]) {
-      const val = sm[2] !== undefined ? sm[2] : sm[3];
-      parent.appendChild(el("sup", "", val));
-    } else if (sm[4]) {
-      const val = sm[5] !== undefined ? sm[5] : sm[6];
-      parent.appendChild(el("sub", "", val));
-    }
-    last = sm.index + sm[0].length;
-  }
-  if (last < s.length) parent.appendChild(document.createTextNode(s.slice(last)));
-}
-const INLINE_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\\\([^\n]*?\\\))|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?])/g;
+/* ---------- safe markdown (delegated to shared ui/render-md.js) ---------- */
 function link(parent, href, label) {
   const a = el("a", "", label); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; parent.appendChild(a);
 }
-function inline(parent, text) {
-  let last = 0, m; INLINE_RE.lastIndex = 0;
-  while ((m = INLINE_RE.exec(text)) !== null) {
-    parent.appendChild(document.createTextNode(text.slice(last, m.index)));
-    const tok = m[0];
-    if (m[1]) parent.appendChild(el("code", "", tok.slice(1, -1)));
-    else if (m[2]) parent.appendChild(el("strong", "", tok.slice(2, -2)));
-    else if (m[3]) { const span = el("span", "math-inline"); formatMath(span, tok.slice(2, -2)); parent.appendChild(span); }
-    else if (m[4]) { const k = tok.indexOf("]("); link(parent, tok.slice(k + 2, -1), tok.slice(1, k)); }
-    else link(parent, tok, tok);
-    last = m.index + tok.length;
-  }
-  parent.appendChild(document.createTextNode(text.slice(last)));
-}
-function renderMd(root, text) {
-  root.textContent = "";
-  let para = null, list = null, code = null, sub = null, lastLi = null, mathBlock = null;
-  const endList = () => { list = null; sub = null; lastLi = null; };
-  for (const line of text.replace(/\s+$/, "").split("\n")) {
-    if (code) { if (line.trim().startsWith("```")) code = null; else code.textContent += (code.textContent ? "\n" : "") + line; continue; }
-    if (line.trim().startsWith("```")) {
-      para = null; endList();
-      const lang = line.trim().slice(3).trim();
-      const box = el("div", "code-box");
-      const head = el("div", "code-head");
-      const langBadge = el("span", "code-lang", lang || "code");
-      const copyBtn = el("button", "code-copy-btn", "");
-      copyBtn.type = "button";
-      copyBtn.append(icon("copy"), document.createTextNode("Copy code"));
-      head.append(langBadge, copyBtn);
-      const pre = el("pre");
-      const codeEl = el("code");
-      pre.appendChild(codeEl);
-      code = codeEl;
-      box.append(head, pre);
-      root.appendChild(box);
-      copyBtn.onclick = async () => {
-        const cText = codeEl.textContent || "";
-        try { await navigator.clipboard.writeText(cText); } catch (e) {
-          const t = el("textarea"); t.value = cText; document.body.appendChild(t); t.select();
-          try { document.execCommand("copy"); } catch (e2) {} t.remove();
-        }
-        copyBtn.textContent = "";
-        copyBtn.append(icon("check"), document.createTextNode("Copied!"));
-        copyBtn.style.color = "var(--accent)";
-        setTimeout(() => {
-          copyBtn.textContent = "";
-          copyBtn.append(icon("copy"), document.createTextNode("Copy code"));
-          copyBtn.style.color = "";
-        }, 1800);
-      };
-      continue;
-    }
-    if (mathBlock !== null) {
-      if (line.trim().endsWith("\\]") || line.trim().endsWith("$$")) {
-        const part = line.trim().replace(/(\\\]|\$\$)$/, "").trim();
-        if (part) mathBlock.push(part);
-        para = null; endList();
-        const div = el("div", "math-block"); formatMath(div, mathBlock.join(" ")); root.appendChild(div);
-        mathBlock = null;
-      } else {
-        mathBlock.push(line.trim());
-      }
-      continue;
-    }
-    const tline = line.trim();
-    if (!tline) { para = null; continue; }
-    if (tline.startsWith("\\[") || tline.startsWith("$$")) {
-      const closeTag = tline.startsWith("\\[") ? "\\]" : "$$";
-      if (tline.length > 2 && tline.endsWith(closeTag)) {
-        para = null; endList();
-        const expr = tline.slice(2, -closeTag.length).trim();
-        const div = el("div", "math-block"); formatMath(div, expr); root.appendChild(div);
-        continue;
-      }
-      para = null; endList();
-      const first = tline.slice(2).trim();
-      mathBlock = first ? [first] : [];
-      continue;
-    }
-    let m;
-    if ((m = line.match(/^\s{0,3}#{1,4}\s+(.*)$/))) { para = null; endList(); const h = el("h4"); inline(h, m[1]); root.appendChild(h); continue; }
-    if ((m = line.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/))) {
-      const indent = m[1].replace(/\t/g, "    ").length, ordered = /\d/.test(m[2]);
-      if (list && lastLi && (indent >= 2 || (list.tagName === "OL" && !ordered))) {
-        const want = ordered ? "OL" : "UL";
-        if (!sub || sub.tagName !== want) { sub = el(want.toLowerCase()); lastLi.appendChild(sub); }
-        const li = el("li"); inline(li, m[3]); sub.appendChild(li); continue;
-      }
-      if (!list || list.tagName !== (ordered ? "OL" : "UL")) { para = null; list = el(ordered ? "ol" : "ul"); root.appendChild(list); sub = null; }
-      const li = el("li"); inline(li, m[3]); if (ordered) li.value = parseInt(m[2], 10);
-      list.appendChild(li); lastLi = li; sub = null; continue;
-    }
-    endList();
-    if (!para) { para = el("p"); root.appendChild(para); } else para.appendChild(el("br"));
-    inline(para, line.trim());
-  }
-  if (mathBlock !== null && mathBlock.length > 0) {
-    const div = el("div", "math-block"); formatMath(div, mathBlock.join(" ")); root.appendChild(div);
-  }
-}
 function plainLinks(root, text) {
-  root.textContent = ""; let last = 0, m; INLINE_RE.lastIndex = 0;
+  root.textContent = ""; let last = 0, m;
   const re = /https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?]/g;
   while ((m = re.exec(text)) !== null) { root.appendChild(document.createTextNode(text.slice(last, m.index))); link(root, m[0], m[0]); last = m.index + m[0].length; }
   root.appendChild(document.createTextNode(text.slice(last)));
@@ -228,7 +84,7 @@ function fill(node, text) {
     if (window.KaiMarkdown && typeof window.KaiMarkdown.renderToElement === "function") {
       window.KaiMarkdown.renderToElement(node, text);
     } else {
-      renderMd(node, text);
+      node.textContent = text;
     }
   } else {
     plainLinks(node, text);

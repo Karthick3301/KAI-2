@@ -17,6 +17,40 @@
     return /^https?:\/\/[^\s<>"']+$/i.test(trimmed);
   }
 
+  const LATEX_MAP = {
+    "\\approx": "≈", "\\times": "×", "\\cdot": "·", "\\pm": "±", "\\mp": "∓",
+    "\\leq": "≤", "\\le": "≤", "\\geq": "≥", "\\ge": "≥", "\\neq": "≠",
+    "\\equiv": "≡", "\\sim": "∼", "\\propto": "∝", "\\infty": "∞",
+    "\\rightarrow": "→", "\\leftarrow": "←", "\\leftrightarrow": "↔", "\\to": "→",
+    "\\partial": "∂", "\\nabla": "∇", "\\hbar": "ℏ",
+    "\\alpha": "α", "\\beta": "β", "\\gamma": "γ", "\\delta": "δ",
+    "\\epsilon": "ε", "\\zeta": "ζ", "\\eta": "η", "\\theta": "θ",
+    "\\iota": "ι", "\\kappa": "κ", "\\lambda": "λ", "\\mu": "μ",
+    "\\nu": "ν", "\\xi": "ξ", "\\pi": "π", "\\rho": "ρ",
+    "\\sigma": "σ", "\\tau": "τ", "\\upsilon": "υ", "\\phi": "φ",
+    "\\chi": "χ", "\\psi": "ψ", "\\omega": "ω",
+    "\\Gamma": "Γ", "\\Delta": "Δ", "\\Theta": "Θ", "\\Lambda": "Λ",
+    "\\Xi": "Ξ", "\\Pi": "Π", "\\Sigma": "Σ", "\\Phi": "Φ",
+    "\\Psi": "Ψ", "\\Omega": "Ω",
+    "\\quad": "  ", "\\qquad": "    ", "\\,": " ", "\\;": " "
+  };
+
+  function formatMathHtml(escapedExpr) {
+    let s = String(escapedExpr || "").trim();
+    s = s.replace(/\\(?:text|mathrm|mathbf)\{([^}]+)\}/g, "$1");
+    s = s.replace(/\\hat\{([^}]+)\}/g, "$1\u0302");
+    s = s.replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, "($1 / $2)");
+    s = s.replace(/\\sqrt\{([^}]+)\}/g, "√($1)");
+    s = s.replace(/\\(?:left|right)(?=[(\[|\]).|\s]|$)/g, "");
+    for (const [k, v] of Object.entries(LATEX_MAP)) {
+      if (s.includes(k)) s = s.split(k).join(v);
+    }
+    return s.replace(/(\^\{([^}]+)\}|\^([A-Za-z0-9+-]))|(_\{([^}]+)\}|_([A-Za-z0-9+-]))/g, function (_, sup, supBr, supCh, sub, subBr, subCh) {
+      if (sup) return "<sup>" + (supBr !== undefined ? supBr : supCh) + "</sup>";
+      return "<sub>" + (subBr !== undefined ? subBr : subCh) + "</sub>";
+    });
+  }
+
   function formatInlineNoLinks(escapedText) {
     return escapedText
       .replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
@@ -24,8 +58,8 @@
   }
 
   // Single-pass inline tokenizer on already-HTML-escaped text.
-  // Precedence: inline code > markdown link > bare http(s) URL > **bold** > *italic*
-  const INLINE_RE = /(`[^`\n]+`)|(\[[^\]\n]+\]\([^)\s]+\))|(https?:\/\/[^\s<>"')\]]+)|(\*\*[^*\n]+?\*\*)|(\*[^*\n]+?\*)/g;
+  // Precedence: inline code > inline math > markdown link > bare http(s) URL > **bold** > *italic*
+  const INLINE_RE = /(`[^`\n]+`)|(\\\([^\n]*?\\\))|(\[[^\]\n]+\]\([^)\s]+\))|(https?:\/\/[^\s<>"')\]]+)|(\*\*[^*\n]+?\*\*)|(\*[^*\n]+?\*)/g;
 
   function renderInline(escapedLine) {
     let out = "";
@@ -40,8 +74,11 @@
         // Inline code
         out += "<code>" + m[1].slice(1, -1) + "</code>";
       } else if (m[2]) {
+        // Inline math \(...\)
+        out += '<span class="math-inline">' + formatMathHtml(m[2].slice(2, -2)) + "</span>";
+      } else if (m[3]) {
         // Markdown link [label](url)
-        const tok = m[2];
+        const tok = m[3];
         const sep = tok.indexOf("](");
         const label = tok.slice(1, sep);
         const url = tok.slice(sep + 2, -1);
@@ -51,9 +88,9 @@
           // Unsafe scheme (e.g. javascript:, data:, file:) stays plain text
           out += tok;
         }
-      } else if (m[3]) {
+      } else if (m[4]) {
         // Bare http/https URL
-        let url = m[3];
+        let url = m[4];
         let trail = "";
         // Strip trailing HTML-escaped angle/quote entities or punctuation
         const entMatch = url.match(/(&(lt|gt|quot|#39);)+$/);
@@ -69,14 +106,14 @@
         if (isSafeHttpUrl(url)) {
           out += `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${trail}`;
         } else {
-          out += m[3];
+          out += m[4];
         }
-      } else if (m[4]) {
-        // **bold**
-        out += "<strong>" + m[4].slice(2, -2) + "</strong>";
       } else if (m[5]) {
+        // **bold**
+        out += "<strong>" + m[5].slice(2, -2) + "</strong>";
+      } else if (m[6]) {
         // *italic*
-        out += "<em>" + m[5].slice(1, -1) + "</em>";
+        out += "<em>" + m[6].slice(1, -1) + "</em>";
       }
       last = m.index + m[0].length;
     }
@@ -86,6 +123,17 @@
     return out;
   }
 
+  function renderCodeBox(lang, codeLines) {
+    const label = lang || "code";
+    return (
+      '<div class="code-box">' +
+      '<div class="code-head"><span class="code-lang">' + label + '</span>' +
+      '<button type="button" class="code-copy-btn">Copy code</button></div>' +
+      '<pre class="md-code-block"><code>' + codeLines.join("\n") + "</code></pre>" +
+      "</div>"
+    );
+  }
+
   function renderMarkdown(text) {
     const escaped = escapeHtml(text).replace(/\r\n?/g, "\n");
     if (!escaped) return "";
@@ -93,9 +141,11 @@
     const lines = escaped.split("\n");
     const parts = [];
     let inCode = false;
+    let codeLang = "code";
     let codeLines = [];
-    let inList = false;
+    let listTag = null;
     let paraLines = [];
+    let mathBlock = null;
 
     function flushPara() {
       if (paraLines.length) {
@@ -105,9 +155,9 @@
     }
 
     function flushList() {
-      if (inList) {
-        parts.push("</ul>");
-        inList = false;
+      if (listTag) {
+        parts.push("</" + listTag + ">");
+        listTag = null;
       }
     }
 
@@ -117,8 +167,9 @@
 
       if (inCode) {
         if (trimmed.startsWith("```")) {
-          parts.push('<pre class="md-code-block"><code>' + codeLines.join("\n") + "</code></pre>");
+          parts.push(renderCodeBox(codeLang, codeLines));
           inCode = false;
+          codeLang = "code";
           codeLines = [];
         } else {
           codeLines.push(line);
@@ -130,18 +181,59 @@
         flushPara();
         flushList();
         inCode = true;
+        codeLang = trimmed.slice(3).trim() || "code";
         codeLines = [];
         continue;
       }
 
-      const listMatch = line.match(/^\s*-\s+(.*)$/);
+      if (mathBlock !== null) {
+        if (trimmed.endsWith("\\]") || trimmed.endsWith("$$")) {
+          const part = trimmed.replace(/(\\\]|\$\$)$/, "").trim();
+          if (part) mathBlock.push(part);
+          flushPara();
+          flushList();
+          parts.push('<div class="math-block">' + formatMathHtml(mathBlock.join(" ")) + "</div>");
+          mathBlock = null;
+        } else {
+          mathBlock.push(trimmed);
+        }
+        continue;
+      }
+
+      if (trimmed.startsWith("\\[") || trimmed.startsWith("$$")) {
+        const closeTag = trimmed.startsWith("\\[") ? "\\]" : "$$";
+        flushPara();
+        flushList();
+        if (trimmed.length > 2 && trimmed.endsWith(closeTag)) {
+          const expr = trimmed.slice(2, -closeTag.length).trim();
+          parts.push('<div class="math-block">' + formatMathHtml(expr) + "</div>");
+          continue;
+        }
+        const first = trimmed.slice(2).trim();
+        mathBlock = first ? [first] : [];
+        continue;
+      }
+
+      const headingMatch = line.match(/^\s{0,3}#{1,4}\s+(.*)$/);
+      if (headingMatch) {
+        flushPara();
+        flushList();
+        parts.push("<h4>" + renderInline(headingMatch[1]) + "</h4>");
+        continue;
+      }
+
+      const listMatch = line.match(/^(\s*)(?:([-*•])|(\d+)[.)])\s+(.*)$/);
       if (listMatch) {
         flushPara();
-        if (!inList) {
-          parts.push('<ul class="md-list">');
-          inList = true;
+        const ordered = Boolean(listMatch[3]);
+        const wantTag = ordered ? "ol" : "ul";
+        if (listTag !== wantTag) {
+          flushList();
+          parts.push('<' + wantTag + ' class="md-list">');
+          listTag = wantTag;
         }
-        parts.push("<li>" + renderInline(listMatch[1]) + "</li>");
+        const liAttr = ordered ? ' value="' + parseInt(listMatch[3], 10) + '"' : "";
+        parts.push("<li" + liAttr + ">" + renderInline(listMatch[4]) + "</li>");
         continue;
       }
 
@@ -155,9 +247,12 @@
       paraLines.push(renderInline(line));
     }
 
-    // Handle unclosed code block or list (important for streaming)
+    // Handle unclosed code block, math block, or list (important for streaming)
     if (inCode) {
-      parts.push('<pre class="md-code-block"><code>' + codeLines.join("\n") + "</code></pre>");
+      parts.push(renderCodeBox(codeLang, codeLines));
+    }
+    if (mathBlock !== null && mathBlock.length > 0) {
+      parts.push('<div class="math-block">' + formatMathHtml(mathBlock.join(" ")) + "</div>");
     }
     flushList();
     flushPara();
@@ -165,8 +260,35 @@
     return parts.join("");
   }
 
+  function installCopyHandler(el) {
+    if (!el || el.dataset.kaiCopyHandlerInstalled) return;
+    el.dataset.kaiCopyHandlerInstalled = "1";
+    el.addEventListener("click", async function (e) {
+      const btn = e.target && e.target.closest ? e.target.closest(".code-copy-btn") : null;
+      if (!btn) return;
+      const box = btn.closest(".code-box");
+      const codeEl = box ? box.querySelector("pre code") : null;
+      const codeText = codeEl ? (codeEl.textContent || "") : "";
+      try {
+        await navigator.clipboard.writeText(codeText);
+      } catch (err) {
+        const t = document.createElement("textarea");
+        t.value = codeText;
+        document.body.appendChild(t);
+        t.select();
+        try { document.execCommand("copy"); } catch (e2) {}
+        t.remove();
+      }
+      btn.textContent = "Copied!";
+      setTimeout(function () {
+        if (btn.isConnected) btn.textContent = "Copy code";
+      }, 1800);
+    });
+  }
+
   function renderToElement(el, text) {
     if (!el) return;
+    installCopyHandler(el);
     el.innerHTML = renderMarkdown(text);
   }
 

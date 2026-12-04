@@ -45,4 +45,58 @@ const { renderMarkdown } = require("../ui/render-md.js");
   assert.ok(out.includes('<ul class="md-list"><li>item 1</li><li>item 2</li></ul>'));
 }
 
+// 6. Code block language label and Copy code button
+{
+  const out = renderMarkdown("```python\nprint(1)\n```");
+  assert.ok(out.includes('class="code-box"'));
+  assert.ok(out.includes('class="code-head"'));
+  assert.ok(out.includes('<span class="code-lang">python</span>'));
+  assert.ok(out.includes('class="code-copy-btn"'));
+  assert.ok(out.includes('<pre class="md-code-block"><code>print(1)</code></pre>'));
+
+  const noLang = renderMarkdown("```\nplain\n```");
+  assert.ok(noLang.includes('<span class="code-lang">code</span>'));
+}
+
+// 7. Headings and numbered lists
+{
+  const out = renderMarkdown("### Heading **One**\n1. First\n2. Second");
+  assert.ok(out.includes("<h4>Heading <strong>One</strong></h4>"));
+  assert.ok(out.includes('<ol class="md-list">'));
+  assert.ok(out.includes('<li value="1">First</li>'));
+  assert.ok(out.includes('<li value="2">Second</li>'));
+}
+
+// 8. Inline and block math
+{
+  const out = renderMarkdown("Energy \\(E = mc^2\\)\n\\[\n\\frac{a}{b} + \\alpha_i\n\\]");
+  assert.ok(out.includes('class="math-inline"'));
+  assert.ok(out.includes("<sup>2</sup>"));
+  assert.ok(out.includes('class="math-block"'));
+  assert.ok(out.includes("(a / b)"));
+  assert.ok(out.includes("α<sub>i</sub>"));
+}
+
+// 9. Malicious HTML stays escaped across headings, lists, code, math, and links
+{
+  const malicious = [
+    '# <svg onload=alert(1)>',
+    '1. <img src=x onerror=alert(1)>',
+    '```html"><script>alert(1)</script>',
+    '<iframe src="javascript:alert(1)"></iframe>',
+    '```',
+    '\\(<img src=x onerror=alert(1)>\\)',
+    '[click](javascript:alert(1))',
+  ].join("\n");
+  const out = renderMarkdown(malicious);
+  assert.ok(!out.includes("<script"));
+  assert.ok(!out.includes("<img"));
+  assert.ok(!out.includes("<svg"));
+  assert.ok(!out.includes("<iframe"));
+  assert.ok(!out.includes('href="javascript:'));
+  assert.ok(out.includes("&lt;svg onload=alert(1)&gt;"));
+  assert.ok(out.includes("&lt;img src=x onerror=alert(1)&gt;"));
+  assert.ok(out.includes("&lt;iframe src=&quot;javascript:alert(1)&quot;&gt;"));
+}
+
 console.log("test_render_md.js: all assertions passed");
