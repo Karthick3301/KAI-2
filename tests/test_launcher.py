@@ -197,5 +197,47 @@ class TestFlagParsing(unittest.TestCase):
         self.assertEqual(launcher.get_launch_url(port=args_port_hud.port, ui=args_port_hud.ui), "http://127.0.0.1:9050/hud")
 
 
+class TestServerShutdown(unittest.TestCase):
+    def test_shutdown_server_stops_reminders_cpu_sampler_and_recording(self):
+        from kai.web import web_server
+
+        fake_server = mock.MagicMock()
+        fake_recorder = mock.MagicMock()
+        fake_state = mock.MagicMock()
+        fake_state.ptt_recorder = fake_recorder
+        fake_server.state = fake_state
+
+        with mock.patch.object(web_server, "stop_cpu_sampler") as mock_stop_cpu:
+            web_server.shutdown_server(fake_server)
+
+        fake_state.stop_reminders.assert_called_once()
+        mock_stop_cpu.assert_called_once()
+        fake_server.shutdown.assert_called_once()
+        fake_server.server_close.assert_called_once()
+
+    def test_launch_window_close_and_failure_both_shutdown_cleanly(self):
+        from kai.web import web_server
+
+        for should_fail in (False, True):
+            fake_server = mock.MagicMock()
+            with mock.patch("kai.web.launcher.get_target_port", return_value=(8000, False)), \
+                 mock.patch("kai.web.launcher.create_server", return_value=fake_server), \
+                 mock.patch("kai.web.launcher.start_server_thread"), \
+                 mock.patch("kai.web.launcher.wait_for_server", return_value=True), \
+                 mock.patch.object(web_server, "stop_cpu_sampler") as mock_stop_cpu:
+                if should_fail:
+                    with mock.patch("kai.web.launcher.launch_window", side_effect=RuntimeError("window boom")):
+                        with self.assertRaises(RuntimeError):
+                            launcher.launch(mode="window", port=8000)
+                else:
+                    with mock.patch("kai.web.launcher.launch_window", return_value=True):
+                        launcher.launch(mode="window", port=8000)
+
+                fake_server.state.stop_reminders.assert_called_once()
+                mock_stop_cpu.assert_called_once()
+                fake_server.shutdown.assert_called_once()
+                fake_server.server_close.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

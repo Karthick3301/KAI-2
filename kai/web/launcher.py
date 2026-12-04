@@ -229,15 +229,20 @@ def launch(
     else:
         print(f"Reusing existing KAI server at {base_url}...")
 
+    from kai.web.web_server import shutdown_server
+
     if mode == "window":
         print(f"Opening KAI ({ui} UI) in native desktop window: {url}")
         window_launched = False
+        window_failed = False
         try:
             window_launched = launch_window(url)
+        except BaseException:
+            window_failed = True
+            raise
         finally:
-            if window_launched and server:
-                server.shutdown()
-                server.server_close()
+            if (window_launched or window_failed) and server:
+                shutdown_server(server)
 
         if not window_launched and server:
             # Fell back to browser; keep server alive until Ctrl+C
@@ -248,8 +253,7 @@ def launch(
             except KeyboardInterrupt:
                 print("\nStopping server...")
             finally:
-                server.shutdown()
-                server.server_close()
+                shutdown_server(server)
     else:
         print(f"Opening KAI ({ui} UI) in web browser: {url}")
         open_browser(url)
@@ -261,5 +265,4 @@ def launch(
             except KeyboardInterrupt:
                 print("\nStopping server...")
             finally:
-                server.shutdown()
-                server.server_close()
+                shutdown_server(server)

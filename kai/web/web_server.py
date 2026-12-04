@@ -133,6 +133,17 @@ def start_cpu_sampler(interval: float = 1.0) -> None:
         _cpu_sampler_thread.start()
 
 
+def stop_cpu_sampler(timeout: float = 1.0) -> None:
+    """Signal the background CPU sampler thread to stop and wait briefly."""
+    global _cpu_sampler_thread
+    _cpu_sampler_stop.set()
+    with _cpu_lock:
+        thread = _cpu_sampler_thread
+        _cpu_sampler_thread = None
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=timeout)
+
+
 def get_system_stats() -> Dict[str, Optional[float]]:
     """Return CPU, RAM, and network utilization using psutil if available."""
     try:
@@ -1361,6 +1372,28 @@ def make_server(assistant: Any, host: str = "127.0.0.1", port: int = 8000, store
     return server
 
 
+def shutdown_server(server: ThreadingHTTPServer) -> None:
+    """Stop background reminder scheduler, CPU sampler, active recordings, and HTTP server."""
+    state = getattr(server, "state", None)
+    if state is not None and hasattr(state, "stop_reminders"):
+        try:
+            state.stop_reminders()
+        except Exception:
+            pass
+    try:
+        stop_cpu_sampler()
+    except Exception:
+        pass
+    try:
+        server.shutdown()
+    except Exception:
+        pass
+    try:
+        server.server_close()
+    except Exception:
+        pass
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="KAI website (local)")
     parser.add_argument("--port", type=int, default=8000)
@@ -1387,6 +1420,11 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
+        try:
+            server.state.stop_reminders()  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        stop_cpu_sampler()
         server.server_close()
 
 
