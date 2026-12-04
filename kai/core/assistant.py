@@ -145,8 +145,9 @@ class Assistant:
         if self.tools_enabled:
             tool_desc = (
                 "You have tools for: the current time or date, math (calculate), files inside the "
-                "workspace, searching the web (web_search), reading a web page (web_fetch), and "
-                "remembering facts. File tools only work inside the workspace. "
+                "workspace, searching the web (web_search), reading a web page (web_fetch), "
+                "setting, listing, or deleting reminders and routines (set_reminder, list_reminders, "
+                "delete_reminder), and remembering facts. File tools only work inside the workspace. "
                 "Use web_search when the user asks you to find or look something up online, asks for "
                 "a link, or needs recent or uncertain facts. Use web_fetch only to read a specific "
                 "page, when the user gives you a web address or when you need more detail from a "
@@ -165,12 +166,12 @@ class Assistant:
                     "list_folder, delete_file, open_file, take_screenshot, run_command, get_clipboard, set_clipboard. "
                     "open_app can open allowed applications (notepad, calc, paint, explorer, chrome, edge). "
                     "run_command only executes allowlisted commands (ipconfig, python --version, dir). "
-                    "You cannot set reminders or alarms, use a calendar, send emails or messages, or "
+                    "You cannot set alarms, use a calendar, send emails or messages, or "
                     "make calls; never say you can."
                 )
             else:
                 tool_desc += (
-                    "You cannot set reminders or alarms, use a calendar, send emails or messages, make "
+                    "You cannot set alarms, use a calendar, send emails or messages, make "
                     "calls, open apps, or control the computer; never say you can."
                 )
             parts.append(tool_desc)

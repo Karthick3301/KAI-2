@@ -98,15 +98,18 @@ class PlainTextTests(unittest.TestCase):
 
 
 class AbilityClaimTests(unittest.TestCase):
-    def test_does_not_promise_reminders_or_calls(self):
+    def test_does_not_promise_alarms_or_calls_and_allows_reminders_when_tools_on(self):
         a = A.Assistant(Config())
         a.tools_enabled = True
         with_tools = a._build_system_prompt()
-        self.assertIn("cannot set reminders", with_tools)
+        self.assertNotIn("cannot set reminders", with_tools)
+        self.assertIn("set_reminder", with_tools)
+        self.assertIn("cannot set alarms", with_tools)
         self.assertIn("list only the abilities above", with_tools)
         a.tools_enabled = False
         without = a._build_system_prompt()
         self.assertIn("you can only chat", without)
+        self.assertIn("cannot set reminders", without)
 
 
 class MemoryHonestyTests(unittest.TestCase):
