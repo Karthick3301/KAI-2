@@ -35,7 +35,8 @@ One idea runs through everything: **`kai/core/assistant.py` is the only place th
 | `kai/web/web_server.py` | Website server using only Python's standard library (`ThreadingHTTPServer`). No Flask or FastAPI. |
 | `kai/web/launcher.py` | Port check, server startup wait, and browser/`pywebview` window launcher. |
 | `ui/index.html`, `ui/app.js` | Classic website UI structure, styling, and client-side logic. |
-| `ui/hud.html`, `ui/hud.css`, `ui/hud.js`, `ui/render-md.js` | Tactical HUD interface and shared DOM-only markdown renderer. |
+| `ui/hud.html`, `ui/hud.css`, `ui/hud.js` | Tactical HUD interface. |
+| `ui/render-md.js`, `ui/shared-settings.js`, `ui/shared-theme.css` | Shared HTML-escaped markdown renderer, settings modal markup, colour wheel, reply chime, and shared theme tokens. |
 | `kai/core/assistant.py` | The core: system prompt, the three model providers, streaming, the tool-calling loop, safety checks. |
 | `kai/core/history.py` | `Message`, `ChatHistory`, repair/truncate, Gemini sanitizing. |
 | `kai/core/retry.py` | `request_with_retry` with backoff. |
@@ -105,7 +106,8 @@ Each provider answers in a slightly different shape. The functions `_gemini_to_o
 | `calculate` | Safe maths using Python's `ast` module (no `eval`), with a guard for huge powers (`_check_power`). |
 | `web_search` | DuckDuckGo through the `ddgs` package. No API key. Returns 3 to 8 results. |
 | `web_fetch` | Reads a public web page. See the safety section below. |
-| `remember`, `recall_memory` | Save and read long-term facts in `memory.json`. |
+| `remember`, `recall_memory` | Save and read long-term facts in `data/memory.json`. |
+| `set_reminder`, `list_reminders`, `delete_reminder` | Create, list, and delete one-time reminders and recurring routines in `workspace/data/reminders.json`. |
 
 `memory.py` ignores facts that are already saved, comparing case-insensitively.
 
@@ -140,18 +142,22 @@ This is simple keyword retrieval. It needs no embeddings and no extra model, so 
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /` | Serves `index.html`. |
-| `GET /app.js` | Serves `app.js` client application. |
-| `GET /api/state` | Current chat, settings, persona, documents, active model. |
+| `GET /`, `GET /hud` | Serves Classic UI (`index.html`) or Tactical HUD (`hud.html`). |
+| `GET /app.js`, `/hud.js`, `/hud.css`, `/render-md.js`, `/shared-settings.js`, `/shared-theme.css` | Serves UI client scripts and stylesheets. |
+| `GET /api/state` | Current chat, shared UI settings, persona, documents, memories, and active model. |
 | `POST /api/chat`, `/api/regenerate` | Send a message or retry the last one. The answer streams back as server-sent events (`text/event-stream`). |
 | `POST /api/confirm` | The user's yes or no for an approval prompt. |
-| `POST /api/chat/new`, `/open`, `/delete`, `/rename`, `/pin`, `/api/chats` | Manage saved chats: new chat, open, delete, inline rename, pin/unpin, and list sorted by pin & time. |
+| `POST /api/chat/new`, `/open`, `/delete`, `/rename`, `/pin`, `GET /api/chats` | Manage saved chats: new chat, open, delete, inline rename, pin/unpin, and list sorted by pin & time. |
 | `POST /api/upload`, `/api/docs/remove` | Attach or remove documents. |
-| `POST /api/models`, `/api/model` | Query available local/cloud models and switch active model/provider on the fly. |
+| `POST /api/models`, `/api/model` | Query available local/cloud models and switch active model/provider on the fly (persisted in `data/ui_settings.json`). |
 | `POST /api/memory` | Long-term memory actions: `add`, `edit`/`update` in place, `remove`, and `clear`. |
 | `POST /api/persona`, `/api/tools`, `/api/clear` | Update persona configuration, toggle tools on/off, clear conversation history. |
+| `GET/POST /api/settings` | Read or update shared UI settings (`accent_color`, `read_aloud`, `voice_uri`, `reply_chime`, `mic_device`, `model`, `provider`). |
+| `GET/POST/DELETE /api/reminders`, `/api/routines`, `GET /api/notifications` | Manage reminders/routines and poll due reminder notifications. |
+| `POST /api/voice/start`, `/api/voice/stop`, `/api/voice/device`, `GET /api/voice/devices` | Local push-to-talk recording, transcription, and microphone selection. |
+| `GET /api/system`, `GET /api/activity`, `POST /api/open-url`, `POST /api/shortcut` | HUD telemetry gauges, recent tool/reminder activity, safe external link opening, and Windows desktop shortcut creation. |
 
-The browser page draws markdown with safe DOM calls only (no raw HTML injection).
+Both UIs render assistant replies through `ui/render-md.js`, which escapes all HTML via `escapeHtml()` before converting safe markdown constructs and `http`/`https` links.
 
 ## 9. Safety design
 
@@ -165,16 +171,20 @@ Safety is part of the design, not an add-on. The main layers:
 | **Heavy or dangerous maths.** | `calculate` uses a restricted `ast` evaluator with limits. |
 | **Other websites talking to your KAI.** | The server listens on localhost only and checks the `Host` and `Origin` headers. Request bodies have size limits (64 KB, or 8 MB for uploads). |
 | **Secrets in Git.** | `.env`, `memory.json`, `persona.json`, `chats/` and chat history are in `.gitignore`. `env.example` holds placeholders only. |
-| **False claims.** | The system prompt tells KAI to claim only what is saved in memory and not to claim abilities it lacks (reminders, calls, email). |
+| **False claims.** | The system prompt tells KAI to claim only what is saved in memory and not to claim abilities it lacks (alarms, calendar, calls, email). |
+| **HTML injection (XSS).** | `ui/render-md.js` escapes all HTML characters first (`escapeHtml`) and blocks non-`http`/`https` link schemes. |
 
 ## 10. Data and storage
 
 | What | Where | Notes |
 |---|---|---|
-| Terminal chat | `chat_history.jsonl` | Saved and loaded by `ChatHistory`. |
-| Website chats | `chats/<id>.jsonl` (+ `chats/<id>.meta.json` for custom titles and pinned state, `chats/<id>.docs.json` for attached documents) | One file per chat; ids are validated by `ChatStore.valid_id`. |
-| Long-term memory | `memory.json` | Shared by the terminal and the website. |
-| Persona | `persona.json` | Name, role, tone and extra instructions from the Settings page. |
+| Terminal chat | `data/chat_history.jsonl` | Saved and loaded by `ChatHistory`. |
+| Website chats | `data/chats/<id>.jsonl` (+ `.meta.json`, `.docs.json`) | One file per chat; ids are validated by `ChatStore.valid_id`. |
+| Long-term memory | `data/memory.json` | Shared by the terminal and the website. |
+| Persona | `data/persona.json` | Name, role, tone and extra instructions from Settings. |
+| Shared UI settings | `data/ui_settings.json` | Accent colour, read-aloud, voice, reply chime, mic device, and saved model/provider. |
+| Desktop audit log | `data/logs/desktop_actions.log` | Audit trail of desktop control tool calls and decisions. |
+| Reminders & routines | `workspace/data/reminders.json` | Atomic JSON storage for scheduled reminders and routines. |
 | Workspace files | `workspace/` | The only folder the file tools can reach. |
 
 All of it stays on your computer.
