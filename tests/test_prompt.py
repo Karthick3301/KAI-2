@@ -112,6 +112,67 @@ class AbilityClaimTests(unittest.TestCase):
         self.assertIn("cannot set reminders", without)
 
 
+class ToolsOffReminderGuardTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_env = dict(os.environ)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._orig_env)
+
+    def test_toggling_tools_off_mid_chat_updates_system_prompt_and_blocks_reminder_copying(self):
+        from unittest.mock import patch
+        from kai.core.history import Message
+
+        a = A.Assistant(Config())
+        a.tools_enabled = True
+        a.chat_history.add_message(Message(role="user", content="remind me to drink water in 1 minute"))
+        a.chat_history.add_message(
+            Message(role="assistant", content="I've set a reminder for you to drink water in 1 minute.")
+        )
+
+        # Toggle tools off mid-chat (as POST /api/tools does)
+        a.enable_tools(False)
+        sys_prompt = a.chat_history.messages[0].content
+        self.assertIn("You have no tools right now", sys_prompt)
+        self.assertIn("cannot set reminders", sys_prompt)
+
+        # Even if the LLM would copy the earlier successful reminder reply, code must block it
+        tokens = []
+        with patch.object(
+            a,
+            "_complete",
+            return_value={
+                "choices": [{"message": {"role": "assistant", "content": "I've set a reminder for you to drink water in 1 minute."}}]
+            },
+        ) as mock_complete:
+            reply = a.chat("remind me to drink water in 1 minute", on_token=tokens.append)
+
+        mock_complete.assert_not_called()
+        self.assertNotIn("I've set a reminder", reply)
+        self.assertIn("tools", reply.lower())
+        self.assertIn("turn tools on", reply.lower())
+        self.assertEqual("".join(tokens), reply)
+
+    def test_normal_reminder_question_still_answered_when_tools_off(self):
+        from unittest.mock import patch
+
+        a = A.Assistant(Config())
+        a.enable_tools(False)
+
+        with patch.object(
+            a,
+            "_complete",
+            return_value={
+                "choices": [{"message": {"role": "assistant", "content": "Reminders notify you at a scheduled time."}}]
+            },
+        ) as mock_complete:
+            reply = a.chat("how do reminders work?")
+
+        mock_complete.assert_called_once()
+        self.assertEqual(reply, "Reminders notify you at a scheduled time.")
+
+
 class MemoryHonestyTests(unittest.TestCase):
     def setUp(self):
         self._orig_env = dict(os.environ)

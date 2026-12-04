@@ -103,6 +103,12 @@ _COMMON_CAP_WORDS = {
     "september", "october", "november", "december", "english", "tamil", "hindi",
     "today", "now", "kai", "sir",
 }
+_REMINDER_ACTION_RE = re.compile(
+    r"\bremind\s+me\b"
+    r"|\b(?:set|create|add|make|schedule|save)\s+(?:a\s+|an\s+|me\s+a\s+)?(?:new\s+)?(?:reminder|routine)\b"
+    r"|\b(?:set|create|add|schedule)\s+(?:a\s+)?remainder\b",
+    re.IGNORECASE,
+)
 
 
 class Assistant:
@@ -1009,6 +1015,11 @@ class Assistant:
             "Do not write URLs or markdown links yourself; refer to results by number (such as [1], [2]) only if needed."
         )
 
+    @staticmethod
+    def _is_set_reminder_request(user_message: str) -> bool:
+        text = " ".join((user_message or "").split()).strip()
+        return bool(text and _REMINDER_ACTION_RE.search(text))
+
     def _chat_inner(
         self,
         user_message: str,
@@ -1019,6 +1030,15 @@ class Assistant:
         self._last_turn_sources = []
         self.chat_history.add_message(Message(role="user", content=user_message))
         self._ensure_system_message()
+        if not self.tools_enabled and self._is_set_reminder_request(user_message):
+            final_text = (
+                "Tools are currently turned off, so I cannot set reminders right now. "
+                "Please turn Tools on and try again."
+            )
+            if on_token:
+                on_token(final_text)
+            self.chat_history.add_message(Message(role="assistant", content=final_text))
+            return final_text
         search_note = self._run_auto_search(user_message, on_event)
         search_used = search_note is not None
         turn_context = "\n\n".join(
