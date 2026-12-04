@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>KAI // HUD INTERFACE — KAI v1</title>
+  <link rel="stylesheet" href="/ui/shared-theme.css">
   <link rel="stylesheet" href="/ui/hud.css">
 </head>
 <body>
@@ -35,10 +36,7 @@
             </button>
             <div id="setupMenu" class="hud-dropdown" hidden>
               <div class="dropdown-title"><span class="accent-bar"></span> SETUP</div>
-              <button type="button" class="dropdown-item" data-modal="customise">CUSTOMISE ASSISTANT</button>
-              <button type="button" class="dropdown-item" data-modal="audio">AUDIO DEVICES</button>
-              <button type="button" class="dropdown-item" data-modal="memory">MEMORY</button>
-              <button type="button" class="dropdown-item" data-modal="engine">ENGINE &amp; PROVIDERS</button>
+              <button type="button" class="dropdown-item" data-modal="settings">SETTINGS</button>
               <button type="button" class="dropdown-item" id="createShortcutBtn">CREATE DESKTOP SHORTCUT</button>
             </div>
           </div>
@@ -266,7 +264,7 @@
 
         <div id="hudMicStatus" role="status" aria-live="polite" hidden style="font-size:11px;letter-spacing:.05em;margin:4px 0 2px;color:var(--accent-cyan);"></div>
         <div class="cmd-actions">
-          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Reply Read-Aloud" aria-pressed="false">VOICE: OFF</button>
+          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Reply Read-Aloud" aria-pressed="false">READ ALOUD: OFF</button>
           <button id="micBtn" type="button" class="hud-btn" title="Click to talk (push-to-talk)" aria-pressed="false">MIC</button>
           <button id="stopBtn" type="button" class="hud-btn danger" title="Interrupt Active Transmission / Playback / Mic (Esc)" disabled>INTERRUPT</button>
         </div>
@@ -290,7 +288,7 @@
     </footer>
   </div>
 
-  <!-- Modal Overlay (Customise, Audio Devices, Memory, Engine) -->
+  <!-- Unified Settings Modal -->
   <div id="hudModalBackdrop" class="hud-modal-backdrop" hidden>
     <div class="hud-panel hud-modal" role="dialog" aria-modal="true" aria-labelledby="hudModalTitle">
       <div class="panel-header">
@@ -298,59 +296,20 @@
         <button id="hudModalClose" type="button" class="mini-switch-btn" aria-label="Close modal">&times;</button>
       </div>
       <div class="modal-body">
-        <!-- Customise Assistant View -->
-        <div id="modalCustomise" class="modal-view" hidden>
-          <label class="modal-label">ASSISTANT NAME
-            <input id="custName" type="text" class="modal-input" maxlength="40">
-          </label>
-          <label class="modal-label">YOUR NAME / ROLE NOTE
-            <input id="custRole" type="text" class="modal-input" maxlength="200">
-          </label>
-          <div class="color-picker-block">
-            <div class="color-picker-header">
-              <span>UI COLOUR &mdash; drag the handle</span>
-              <button id="custColorDefault" type="button" class="mini-switch-btn">DEFAULT</button>
-            </div>
-            <div class="color-wheel-wrap">
-              <canvas id="colorWheelCanvas" width="136" height="136"></canvas>
-            </div>
-            <input id="custColorHex" type="text" class="modal-input" value="#00d4ff" maxlength="7">
+        <form id="hudSettingsForm">
+          <div id="hudUnifiedSettingsMount"></div>
+          <div id="hudSetMsg" class="kai-setting-note" role="status" style="margin-top:8px;min-height:16px;"></div>
+          <div class="modal-actions" style="margin-top:12px;">
+            <button id="hudSetCancelBtn" type="button" class="hud-btn">CANCEL</button>
+            <button id="hudSetSaveBtn" type="submit" class="hud-btn primary">SAVE</button>
           </div>
-          <div class="modal-actions">
-            <button id="custApplyBtn" type="button" class="hud-btn primary">&#9654; APPLY CHANGES</button>
-            <button id="custCancelBtn" type="button" class="hud-btn">CANCEL</button>
-          </div>
-        </div>
-
-        <!-- Audio Devices View -->
-        <div id="modalAudio" class="modal-view" hidden>
-          <label class="modal-label">MICROPHONE INPUT DEVICE
-            <select id="micDeviceSelect" class="modal-input"></select>
-          </label>
-          <div class="modal-actions">
-            <button id="audioRefreshBtn" type="button" class="hud-btn">REFRESH DEVICES</button>
-            <button id="audioDoneBtn" type="button" class="hud-btn primary">DONE</button>
-          </div>
-        </div>
-
-        <!-- Memory View -->
-        <div id="modalMemory" class="modal-view" hidden>
-          <div class="memory-add-row">
-            <input id="memoryAddInput" type="text" class="modal-input" placeholder="Add a lasting fact...">
-            <button id="memoryAddBtn" type="button" class="hud-btn primary">ADD</button>
-          </div>
-          <div id="memoryModalList" class="memory-modal-list"></div>
-        </div>
-
-        <!-- Engine & Providers View -->
-        <div id="modalEngine" class="modal-view" hidden>
-          <div id="engineModelsList" class="engine-models-list"></div>
-        </div>
+        </form>
       </div>
     </div>
   </div>
 
   <script src="/ui/render-md.js"></script>
+  <script src="/ui/shared-settings.js"></script>
   <script src="/ui/hud.js"></script>
 </body>
 </html>

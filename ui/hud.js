@@ -9,6 +9,11 @@
   let hudVisualMode = localStorage.getItem("kai-hud-visual") || "holo"; // holo | reactor
   let isBusy = false;
   let speakEnabled = localStorage.getItem("kai-hud-speak") === "on";
+  let replyChimeEnabled = true;
+  let sharedVoiceUri = "";
+  let sharedAccentHex = "";
+  let colorWheelCtl = null;
+  let didMigrateSettings = false;
   let streamAbort = null;
   let cachedState = {};
   let selectedMicDevice = "";
@@ -19,20 +24,14 @@
   let activeUtterances = 0;
 
   /* ---------- Accent Color Wheel & Theme ---------- */
-  function hexToRgb(hex) {
-    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || "");
-    return m ? `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}` : "0, 212, 255";
-  }
-
   function applyAccentColor(hex) {
-    const clean = /^#[0-9a-f]{6}$/i.test(hex || "") ? hex : "#00d4ff";
-    document.documentElement.style.setProperty("--accent-cyan", clean);
-    document.documentElement.style.setProperty("--accent-cyan-rgb", hexToRgb(clean));
-    localStorage.setItem("kai-hud-accent", clean);
-    const hexInput = $("custColorHex");
-    if (hexInput) hexInput.value = clean;
+    const norm = window.KaiSharedSettings ? window.KaiSharedSettings.normalizeHex(hex) : hex;
+    sharedAccentHex = norm || "";
+    if (window.KaiSharedSettings) {
+      window.KaiSharedSettings.applyAccent(sharedAccentHex, "hud");
+    }
   }
-  applyAccentColor(localStorage.getItem("kai-hud-accent") || "#00d4ff");
+  applyAccentColor(localStorage.getItem("kai-hud-accent") || "");
 
   /* ---------- Clock & Date ---------- */
   function updateClock() {
@@ -65,30 +64,10 @@
   if ($("menuFullscreenBtn")) $("menuFullscreenBtn").onclick = () => { closeAllMenus(); toggleFullscreen(); };
 
   /* ---------- Audio Chime (Web Audio API) ---------- */
-  let kaiChimeCtx = null;
-  function playKaiChime() {
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!kaiChimeCtx || kaiChimeCtx.state === "closed") {
-        kaiChimeCtx = new AudioCtx();
-      }
-      const ctx = kaiChimeCtx;
-      if (ctx.state === "suspended") ctx.resume();
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(587.33, now);
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.08);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.11, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.19);
-    } catch (e) {}
+  function playKaiChime(force) {
+    if (window.KaiSharedSettings) {
+      window.KaiSharedSettings.playReplyChime(replyChimeEnabled, force);
+    }
   }
 
   /* ---------- State Management ---------- */
@@ -583,9 +562,20 @@
     renderDocs(state.docs);
     syncNewChatButton();
 
+    if (state.settings && typeof state.settings === "object") {
+      if ("accent_color" in state.settings) applyAccentColor(state.settings.accent_color || "");
+      if ("read_aloud" in state.settings) {
+        speakEnabled = Boolean(state.settings.read_aloud);
+        applySpeakToggle();
+      }
+      if ("voice_uri" in state.settings) sharedVoiceUri = state.settings.voice_uri || "";
+      if ("reply_chime" in state.settings) replyChimeEnabled = Boolean(state.settings.reply_chime);
+      if ("mic_device" in state.settings) selectedMicDevice = state.settings.mic_device || "";
+    }
+
     if (loadHistory) {
       const hasHistory = Array.isArray(state.history) && state.history.length > 0;
-      if (emptyHistoryMessage !== null && $("chatLog")) {
+      if ((emptyHistoryMessage !== null || hasHistory) && $("chatLog")) {
         $("chatLog").innerHTML = "";
       }
       if (hasHistory) {
@@ -598,10 +588,27 @@
     }
   }
 
+  async function postSharedSettings(payload) {
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  }
+
   async function loadState(loadHistory = true) {
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
-      if (res.ok) applyAppState(await res.json(), loadHistory);
+      if (!res.ok) return;
+      let st = await res.json();
+      if (!didMigrateSettings && window.KaiSharedSettings && st && st.settings) {
+        didMigrateSettings = true;
+        const migrated = await window.KaiSharedSettings.migrateLocalSettings(st.settings, postSharedSettings);
+        if (migrated && migrated.settings) st = migrated;
+      }
+      applyAppState(st, loadHistory);
     } catch (e) {}
   }
   loadState(true);
@@ -864,7 +871,7 @@
     if ($("statusVoice")) $("statusVoice").textContent = speakEnabled ? "BROWSER" : "OFF";
     if ($("speakToggleBtn")) {
       $("speakToggleBtn").setAttribute("aria-pressed", String(speakEnabled));
-      $("speakToggleBtn").textContent = speakEnabled ? "VOICE: ON" : "VOICE: OFF";
+      $("speakToggleBtn").textContent = speakEnabled ? "READ ALOUD: ON" : "READ ALOUD: OFF";
       $("speakToggleBtn").classList.toggle("active", speakEnabled);
     }
   }
@@ -900,6 +907,10 @@
     const cleaned = cleanForSpeech(text);
     if (!cleaned) return;
     const u = new SpeechSynthesisUtterance(cleaned);
+    if (sharedVoiceUri) {
+      const match = window.speechSynthesis.getVoices().find((v) => v.voiceURI === sharedVoiceUri);
+      if (match) u.voice = match;
+    }
     u.onstart = () => {
       activeUtterances++;
       if (!isBusy && micState === "idle") setState("SPEAKING");
@@ -1160,7 +1171,7 @@
   }
 
   if ($("speakToggleBtn")) {
-    $("speakToggleBtn").onclick = () => {
+    $("speakToggleBtn").onclick = async () => {
       speakEnabled = !speakEnabled;
       localStorage.setItem("kai-hud-speak", speakEnabled ? "on" : "off");
       applySpeakToggle();
@@ -1168,6 +1179,7 @@
         speakReset();
         if (!isBusy && micState === "idle") setState("IDLE");
       }
+      await postSharedSettings({ read_aloud: speakEnabled });
     };
   }
   if ($("micBtn")) {
@@ -1212,6 +1224,9 @@
     }
 
     filtered.forEach((c) => {
+      const row = document.createElement("div");
+      row.className = "hud-chat-row";
+
       const btn = document.createElement("button");
       btn.type = "button";
       const isActive = c.id === activeId;
@@ -1229,9 +1244,55 @@
       titleSpan.className = "hud-chat-item-title";
       titleSpan.textContent = c.title || "New chat";
       btn.appendChild(titleSpan);
-
       btn.onclick = () => openHudChat(c.id);
-      listEl.appendChild(btn);
+
+      const renBtn = document.createElement("button");
+      renBtn.type = "button";
+      renBtn.className = "hud-chat-act-btn";
+      renBtn.title = "Rename chat";
+      renBtn.setAttribute("aria-label", "Rename chat " + (c.title || "New chat"));
+      renBtn.textContent = "✎";
+      renBtn.onclick = async (e) => {
+        e.stopPropagation();
+        const next = prompt("Rename chat:", c.custom_title || c.title || "");
+        if (next === null) return;
+        const r = await fetch("/api/chat/rename", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: c.id, title: next.trim() }),
+        });
+        if (r.ok) {
+          const snap = await r.json();
+          cachedHudChats = { chats: snap.chats || [], active: snap.chat_id };
+          applyAppState(snap, false);
+          renderHudChats();
+        }
+      };
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "hud-chat-act-btn del";
+      delBtn.title = "Delete chat";
+      delBtn.setAttribute("aria-label", "Delete chat " + (c.title || "New chat"));
+      delBtn.textContent = "🗑";
+      delBtn.onclick = async (e) => {
+        e.stopPropagation();
+        if (isBusy || !confirm("Delete this chat?")) return;
+        const r = await fetch("/api/chat/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: c.id }),
+        });
+        if (r.ok) {
+          const snap = await r.json();
+          cachedHudChats = { chats: snap.chats || [], active: snap.chat_id };
+          applyAppState(snap, true, "Chat deleted. Ready.");
+          renderHudChats();
+        }
+      };
+
+      row.append(btn, renBtn, delBtn);
+      listEl.appendChild(row);
     });
   }
 
@@ -1383,262 +1444,332 @@
     };
   }
 
-  /* ---------- Modals & Color Wheel ---------- */
-  function openModal(viewName) {
-    closeAllMenus();
-    if (!$("hudModalBackdrop")) return;
-    $("hudModalBackdrop").hidden = false;
-    ["modalCustomise", "modalAudio", "modalMemory", "modalEngine"].forEach((id) => {
-      if ($(id)) $(id).hidden = true;
-    });
-    if (viewName === "customise") {
-      $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> CUSTOMISE ASSISTANT';
-      $("modalCustomise").hidden = false;
-      $("custName").value = cachedState.name || "KAI";
-      $("custRole").value = cachedState.role || "";
-      drawColorWheel();
-    } else if (viewName === "audio") {
-      $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> AUDIO DEVICES';
-      $("modalAudio").hidden = false;
-      loadAudioDevices();
-    } else if (viewName === "memory") {
-      $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> LONG-TERM MEMORY';
-      $("modalMemory").hidden = false;
-      renderMemoryModal(cachedState.memories || []);
-    } else if (viewName === "engine") {
-      $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> ENGINE &amp; PROVIDERS';
-      $("modalEngine").hidden = false;
-      loadEngineModels();
-    }
+  /* ---------- Unified Settings Modal ---------- */
+  const hudSettingsMount = $("hudUnifiedSettingsMount");
+  if (hudSettingsMount && window.KaiSharedSettings) {
+    hudSettingsMount.innerHTML = window.KaiSharedSettings.buildSettingsMarkup();
+    colorWheelCtl = window.KaiSharedSettings.bindColorWheel(
+      $("kaiSetColorWheel"),
+      $("kaiSetColorHex"),
+      $("kaiSetColorSwatch"),
+      $("kaiSetColorDefault"),
+      $("kaiSetColorError"),
+      (hex) => { applyAccentColor(hex); }
+    );
   }
 
-  function closeModal() {
-    if ($("hudModalBackdrop")) $("hudModalBackdrop").hidden = true;
-  }
-  if ($("hudModalClose")) $("hudModalClose").onclick = closeModal;
-  if ($("custCancelBtn")) $("custCancelBtn").onclick = closeModal;
-  if ($("audioDoneBtn")) $("audioDoneBtn").onclick = closeModal;
-  if ($("hudModalBackdrop")) {
-    $("hudModalBackdrop").onclick = (e) => {
-      if (e.target === $("hudModalBackdrop")) closeModal();
-    };
-  }
-  document.querySelectorAll("[data-modal]").forEach((btn) => {
-    btn.onclick = () => openModal(btn.getAttribute("data-modal"));
-  });
-
-  // Color Wheel Canvas
-  function drawColorWheel() {
-    const c = $("colorWheelCanvas");
-    if (!c) return;
-    const ctx = c.getContext("2d");
-    const cx = c.width / 2;
-    const cy = c.height / 2;
-    const outerR = cx - 4;
-    const innerR = outerR - 18;
-    ctx.clearRect(0, 0, c.width, c.height);
-    for (let deg = 0; deg < 360; deg++) {
-      const a1 = ((deg - 1) * Math.PI) / 180;
-      const a2 = ((deg + 1) * Math.PI) / 180;
-      ctx.beginPath();
-      ctx.arc(cx, cy, outerR, a1, a2);
-      ctx.arc(cx, cy, innerR, a2, a1, true);
-      ctx.closePath();
-      ctx.fillStyle = `hsl(${deg}, 100%, 50%)`;
-      ctx.fill();
-    }
-    ctx.beginPath();
-    ctx.arc(cx, cy, innerR - 6, 0, Math.PI * 2);
-    ctx.fillStyle = $("custColorHex").value || "#00d4ff";
-    ctx.fill();
+  function setHudMsg(text) {
+    if ($("hudSetMsg")) $("hudSetMsg").textContent = text || "";
   }
 
-  function hslToHex(h) {
-    const f = (n) => {
-      const k = (n + h / 30) % 12;
-      const color = 0.5 - 0.5 * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-      return Math.round(255 * color).toString(16).padStart(2, "0");
-    };
-    return `#${f(0)}${f(8)}${f(4)}`;
-  }
-
-  if ($("colorWheelCanvas")) {
-    let dragging = false;
-    const pick = (e) => {
-      const rect = $("colorWheelCanvas").getBoundingClientRect();
-      const dx = e.clientX - rect.left - rect.width / 2;
-      const dy = e.clientY - rect.top - rect.height / 2;
-      let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-      if (deg < 0) deg += 360;
-      const hex = hslToHex(deg);
-      applyAccentColor(hex);
-      drawColorWheel();
-    };
-    $("colorWheelCanvas").addEventListener("mousedown", (e) => { dragging = true; pick(e); });
-    window.addEventListener("mousemove", (e) => { if (dragging) pick(e); });
-    window.addEventListener("mouseup", () => { dragging = false; });
-  }
-  if ($("custColorDefault")) {
-    $("custColorDefault").onclick = () => { applyAccentColor("#00d4ff"); drawColorWheel(); };
-  }
-  if ($("custColorHex")) {
-    $("custColorHex").oninput = () => {
-      if (/^#[0-9a-f]{6}$/i.test($("custColorHex").value)) {
-        applyAccentColor($("custColorHex").value);
-        drawColorWheel();
-      }
-    };
-  }
-  if ($("custApplyBtn")) {
-    $("custApplyBtn").onclick = async () => {
-      const res = await fetch("/api/persona", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: $("custName").value.trim() || "KAI",
-          role: $("custRole").value.trim() || cachedState.role || "personal AI assistant",
-          tone: cachedState.tone || "",
-          instructions: cachedState.instructions || "",
-        }),
-      });
-      if (!res.ok) {
-        let msg = `Failed to update persona (HTTP ${res.status})`;
-        try {
-          const errData = await res.json();
-          if (errData && errData.error) msg = errData.error;
-        } catch (e) {}
-        appendMessage("SYSTEM", msg);
-        return;
-      }
-      await loadState(false);
-      closeModal();
-    };
-  }
-
-  // Audio Devices Modal
-  async function loadAudioDevices() {
-    try {
-      const res = await fetch("/api/voice/devices", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      selectedMicDevice = String(data.mic_device || "");
-      if ($("micDeviceSelect")) {
-        $("micDeviceSelect").innerHTML = '<option value="">Default Mic</option>';
-        (data.inputs || []).forEach((d) => {
-          const opt = document.createElement("option");
-          opt.value = String(d.index);
-          opt.textContent = d.name + (d.default ? " (Default)" : "");
-          if (String(d.index) === selectedMicDevice) opt.selected = true;
-          $("micDeviceSelect").appendChild(opt);
-        });
-      }
-    } catch (e) {}
-  }
-  if ($("audioRefreshBtn")) $("audioRefreshBtn").onclick = loadAudioDevices;
-  if ($("micDeviceSelect")) {
-    $("micDeviceSelect").onchange = async () => {
-      selectedMicDevice = $("micDeviceSelect").value;
-      try {
-        await fetch("/api/voice/device", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mic_device: selectedMicDevice }),
-        });
-      } catch (e) {}
-    };
-  }
-
-  // Memory Modal
-  function renderMemoryModal(facts) {
-    const list = $("memoryModalList");
+  function renderHudMemoryList(facts) {
+    const list = $("kaiSetMemList");
     if (!list) return;
     list.innerHTML = "";
-    if (!facts.length) {
-      list.innerHTML = '<div class="tasks-empty">No stored memories yet.</div>';
+    const items = Array.isArray(facts) ? facts : [];
+    if (!items.length) {
+      list.innerHTML = '<div class="kai-setting-note">Nothing saved yet.</div>';
       return;
     }
-    facts.forEach((f, idx) => {
-      const item = document.createElement("div");
-      item.className = "task-item";
-      const txt = document.createElement("div");
-      txt.className = "task-msg";
-      txt.style.whiteSpace = "normal";
+    items.forEach((f, idx) => {
+      const row = document.createElement("div");
+      row.className = "kai-memory-item";
+      const txt = document.createElement("span");
+      txt.className = "kai-memory-text";
       txt.textContent = f;
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "task-del-btn";
-      del.textContent = "×";
-      del.onclick = async () => {
-        const res = await fetch("/api/memory", {
+      const acts = document.createElement("div");
+      acts.className = "kai-memory-actions";
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn ghost";
+      editBtn.textContent = "Edit";
+      editBtn.style.cssText = "padding:2px 8px;font-size:11px;";
+      editBtn.onclick = async () => {
+        const next = prompt("Edit memory:", f);
+        if (next === null || !next.trim()) return;
+        const r = await fetch("/api/memory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "edit", index: idx + 1, text: next.trim() }),
+        });
+        if (r.ok) {
+          const snap = await r.json();
+          cachedState = snap;
+          renderHudMemoryList(snap.memories || []);
+        }
+      };
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn ghost";
+      delBtn.textContent = "Delete";
+      delBtn.style.cssText = "padding:2px 8px;font-size:11px;";
+      delBtn.onclick = async () => {
+        const r = await fetch("/api/memory", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "remove", index: idx + 1 }),
         });
-        if (res.ok) {
-          const snap = await res.json();
+        if (r.ok) {
+          const snap = await r.json();
           cachedState = snap;
-          renderMemoryModal(snap.memories || []);
+          renderHudMemoryList(snap.memories || []);
         }
       };
-      item.append(txt, del);
-      list.appendChild(item);
+      acts.append(editBtn, delBtn);
+      row.append(txt, acts);
+      list.appendChild(row);
     });
   }
-  if ($("memoryAddBtn")) {
-    $("memoryAddBtn").onclick = async () => {
-      const val = ($("memoryAddInput").value || "").trim();
-      if (!val) return;
-      const res = await fetch("/api/memory", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "add", text: val }),
-      });
-      if (res.ok) {
-        $("memoryAddInput").value = "";
-        const snap = await res.json();
-        cachedState = snap;
-        renderMemoryModal(snap.memories || []);
-      }
-    };
-  }
 
-  // Engine & Providers Modal
-  async function loadEngineModels() {
-    const list = $("engineModelsList");
-    if (!list) return;
-    list.innerHTML = '<div class="tasks-empty">Loading models...</div>';
+  async function loadHudModelsIntoModal() {
+    const sel = $("kaiSetModel");
+    if (!sel) return;
     try {
       const res = await fetch("/api/models", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
-      const data = await res.json();
-      list.innerHTML = "";
-      const items = data.options || [];
-      items.forEach((c) => {
-        const isActive = c.provider === data.provider && c.name === data.current;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `dropdown-item ${isActive ? "primary" : ""}`;
-        btn.textContent = `${String(c.provider || "").toUpperCase()} — ${c.name}${isActive ? " (ACTIVE)" : ""}`;
-        btn.onclick = async () => {
-          const r = await fetch("/api/model", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ provider: c.provider, name: c.name }),
-          });
-          if (r.ok) {
-            await loadState(false);
-            closeModal();
-          }
-        };
-        list.appendChild(btn);
+      if (!res.ok) return;
+      const info = await res.json();
+      sel.innerHTML = "";
+      const opts = (info.options && info.options.length)
+        ? info.options
+        : [{ provider: info.provider, name: info.current, label: info.current }];
+      opts.forEach((opt) => {
+        const o = document.createElement("option");
+        o.value = JSON.stringify({ provider: opt.provider, name: opt.name });
+        o.textContent = opt.label || opt.name;
+        if (opt.provider === info.provider && opt.name === info.current) o.selected = true;
+        sel.appendChild(o);
       });
-    } catch (e) {
-      list.innerHTML = '<div class="tasks-empty">Could not load models.</div>';
-    }
+      const canSwitch = info.can_switch !== false && opts.length > 1;
+      sel.disabled = !canSwitch;
+      if ($("kaiSetModelNote")) {
+        $("kaiSetModelNote").textContent = canSwitch
+          ? "Switch between local models or cloud providers on the fly."
+          : "Provider: " + info.provider + ". Add API keys or Ollama models to enable switching.";
+      }
+    } catch (e) {}
   }
+
+  async function loadHudMicsIntoModal() {
+    const sel = $("kaiSetMic");
+    if (!sel) return;
+    try {
+      const res = await fetch("/api/voice/devices", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      selectedMicDevice = String(data.mic_device || selectedMicDevice || "");
+      sel.innerHTML = '<option value="">Default Mic</option>';
+      (data.inputs || []).forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = String(d.index);
+        opt.textContent = d.name + (d.default ? " (System Default)" : "");
+        if (String(d.index) === selectedMicDevice) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    } catch (e) {}
+  }
+
+  function fillHudVoices() {
+    const sel = $("kaiSetVoice");
+    if (!sel) return;
+    try {
+      const voices = ("speechSynthesis" in window) ? window.speechSynthesis.getVoices() : [];
+      sel.innerHTML = "";
+      const def = document.createElement("option");
+      def.value = "";
+      def.textContent = "Default (browser)";
+      sel.appendChild(def);
+      const sorted = voices.slice().sort((a, b) => {
+        const ae = a.lang.toLowerCase().startsWith("en") ? 0 : 1;
+        const be = b.lang.toLowerCase().startsWith("en") ? 0 : 1;
+        return ae - be || a.name.localeCompare(b.name);
+      });
+      sorted.forEach((v) => {
+        const o = document.createElement("option");
+        o.value = v.voiceURI;
+        o.textContent = `${v.name} (${v.lang})`;
+        if (v.voiceURI === sharedVoiceUri) o.selected = true;
+        sel.appendChild(o);
+      });
+      if (sharedVoiceUri && !sorted.some((v) => v.voiceURI === sharedVoiceUri)) {
+        const o = document.createElement("option");
+        o.value = sharedVoiceUri;
+        o.textContent = "Saved voice (not found)";
+        o.selected = true;
+        sel.appendChild(o);
+      }
+    } catch (e) {}
+  }
+
+  async function openModal() {
+    closeAllMenus();
+    if (!$("hudModalBackdrop")) return;
+    setHudMsg("");
+    await loadState(false);
+    if ($("kaiSetName")) $("kaiSetName").value = cachedState.name || "KAI";
+    if ($("kaiSetRole")) $("kaiSetRole").value = cachedState.role || "";
+    if ($("kaiSetTone")) $("kaiSetTone").value = cachedState.tone || "";
+    if ($("kaiSetInstr")) $("kaiSetInstr").value = cachedState.instructions || "";
+    if ($("kaiSetReadAloud")) $("kaiSetReadAloud").checked = speakEnabled;
+    if ($("kaiSetChime")) $("kaiSetChime").checked = replyChimeEnabled;
+    renderHudMemoryList(cachedState.memories || []);
+    fillHudVoices();
+    if (colorWheelCtl) colorWheelCtl.setHex(sharedAccentHex, false);
+    $("hudModalBackdrop").hidden = false;
+    await Promise.all([loadHudModelsIntoModal(), loadHudMicsIntoModal()]);
+  }
+
+  function closeModal() {
+    if ($("hudModalBackdrop")) $("hudModalBackdrop").hidden = true;
+  }
+  if ($("hudModalClose")) $("hudModalClose").onclick = closeModal;
+  if ($("hudSetCancelBtn")) $("hudSetCancelBtn").onclick = closeModal;
+  if ($("hudModalBackdrop")) {
+    $("hudModalBackdrop").onclick = (e) => {
+      if (e.target === $("hudModalBackdrop")) closeModal();
+    };
+  }
+  document.querySelectorAll("[data-modal]").forEach((btn) => {
+    btn.onclick = () => openModal();
+  });
+
+  if ($("kaiSetMemAdd")) {
+    $("kaiSetMemAdd").onclick = async () => {
+      const val = ($("kaiSetMemInput") ? $("kaiSetMemInput").value : "").trim();
+      if (!val) return;
+      const r = await fetch("/api/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "add", text: val }),
+      });
+      if (r.ok) {
+        $("kaiSetMemInput").value = "";
+        const snap = await r.json();
+        cachedState = snap;
+        renderHudMemoryList(snap.memories || []);
+      }
+    };
+  }
+  if ($("kaiSetMemInput")) {
+    $("kaiSetMemInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); $("kaiSetMemAdd").click(); }
+    });
+  }
+  if ($("kaiSetMemClear")) {
+    $("kaiSetMemClear").onclick = async () => {
+      if (!confirm("Delete all long-term memories?")) return;
+      const r = await fetch("/api/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "clear" }),
+      });
+      if (r.ok) {
+        const snap = await r.json();
+        cachedState = snap;
+        renderHudMemoryList(snap.memories || []);
+      }
+    };
+  }
+  if ($("kaiSetMicRefresh")) $("kaiSetMicRefresh").onclick = loadHudMicsIntoModal;
+  if ($("kaiSetChimeTest")) $("kaiSetChimeTest").onclick = () => playKaiChime(true);
+  if ($("kaiSetVoiceTest")) {
+    $("kaiSetVoiceTest").onclick = () => {
+      sharedVoiceUri = $("kaiSetVoice") ? $("kaiSetVoice").value : sharedVoiceUri;
+      speakReset();
+      const was = speakEnabled;
+      speakEnabled = true;
+      const nm = ($("kaiSetName") ? $("kaiSetName").value : "") || "KAI";
+      speakUtter(`Hello, I am ${nm}. This is my voice.`);
+      speakEnabled = was;
+    };
+  }
+  if ($("kaiSetReset")) {
+    $("kaiSetReset").onclick = async () => {
+      const r = await fetch("/api/persona", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reset: true }),
+      });
+      if (r.ok) {
+        const snap = await r.json();
+        applyAppState(snap, false);
+        if ($("kaiSetName")) $("kaiSetName").value = snap.name || "KAI";
+        if ($("kaiSetRole")) $("kaiSetRole").value = snap.role || "";
+        if ($("kaiSetTone")) $("kaiSetTone").value = snap.tone || "";
+        if ($("kaiSetInstr")) $("kaiSetInstr").value = snap.instructions || "";
+        setHudMsg("Persona reset to default.");
+      }
+    };
+  }
+
+  if ($("hudSettingsForm")) {
+    $("hudSettingsForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const hexRaw = $("kaiSetColorHex") ? $("kaiSetColorHex").value.trim() : "";
+      const normHex = window.KaiSharedSettings ? window.KaiSharedSettings.normalizeHex(hexRaw) : hexRaw;
+      if (hexRaw && normHex === null) {
+        setHudMsg("Enter a valid hex colour (e.g. #00d4ff).");
+        return;
+      }
+      const pRes = await fetch("/api/persona", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: ($("kaiSetName") ? $("kaiSetName").value : "").trim() || "KAI",
+          role: ($("kaiSetRole") ? $("kaiSetRole").value : "").trim(),
+          tone: ($("kaiSetTone") ? $("kaiSetTone").value : "").trim(),
+          instructions: ($("kaiSetInstr") ? $("kaiSetInstr").value : "").trim(),
+        }),
+      });
+      if (!pRes.ok) {
+        try {
+          const err = await pRes.json();
+          setHudMsg(err.error || "Failed to update persona.");
+        } catch (ex) {
+          setHudMsg("Failed to update persona.");
+        }
+        return;
+      }
+      const modelSel = $("kaiSetModel");
+      if (modelSel && !modelSel.disabled && modelSel.value) {
+        try {
+          const target = JSON.parse(modelSel.value);
+          if (target.name !== cachedState.model || target.provider !== cachedState.provider) {
+            const mRes = await fetch("/api/model", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(target),
+            });
+            if (!mRes.ok) {
+              const err = await mRes.json();
+              setHudMsg(err.error || "Failed to switch model.");
+              return;
+            }
+          }
+        } catch (ex) {}
+      }
+      const snap = await postSharedSettings({
+        accent_color: normHex || "",
+        read_aloud: $("kaiSetReadAloud") ? Boolean($("kaiSetReadAloud").checked) : speakEnabled,
+        voice_uri: $("kaiSetVoice") ? $("kaiSetVoice").value : sharedVoiceUri,
+        reply_chime: $("kaiSetChime") ? Boolean($("kaiSetChime").checked) : replyChimeEnabled,
+        mic_device: $("kaiSetMic") ? $("kaiSetMic").value : selectedMicDevice,
+      });
+      if (snap) applyAppState(snap, false);
+      setHudMsg("Saved.");
+      setTimeout(closeModal, 400);
+    });
+  }
+  try {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.onvoiceschanged = () => {
+        if ($("hudModalBackdrop") && !$("hudModalBackdrop").hidden) fillHudVoices();
+      };
+    }
+  } catch (e) {}
 
   /* ---------- Keyboard Shortcuts ---------- */
   window.addEventListener("keydown", (e) => {
@@ -1680,6 +1811,9 @@
 
     cmdInput.value = "";
     cmdInput.style.height = "auto";
+    if ($("chatLog") && $("chatLog").children.length === 1 && $("chatLog").firstElementChild.classList.contains("system")) {
+      $("chatLog").innerHTML = "";
+    }
     appendMessage("YOU", text);
 
     isBusy = true;
@@ -1774,6 +1908,7 @@
       loadTasks();
       loadActivity();
       await loadState(false);
+      loadHudChats();
     }
   }
 

@@ -870,7 +870,7 @@ class HudChatTests(unittest.TestCase):
         for marker in ('id="chatsBtn"', 'id="chatsMenu"', 'id="hudChatSearch"', 'id="hudChatList"', 'id="hudChatTitle"'):
             self.assertIn(marker, hud_html)
 
-    def test_hud_uses_chats_and_open_endpoints_without_delete_or_rename(self):
+    def test_hud_uses_chats_open_rename_and_delete_endpoints(self):
         hud_js = (web_server.STATIC_DIR / "hud.js").read_text(encoding="utf-8")
         app_js = (web_server.STATIC_DIR / "app.js").read_text(encoding="utf-8")
 
@@ -878,8 +878,9 @@ class HudChatTests(unittest.TestCase):
         self.assertIn('fetch("/api/chat/open"', hud_js)
         self.assertIn('api("/api/chat/open"', app_js)
         self.assertIn("stopActiveReplyIfBusy", hud_js)
-        self.assertNotIn("/api/chat/delete", hud_js)
-        self.assertNotIn("/api/chat/rename", hud_js)
+        self.assertIn("/api/chat/delete", hud_js)
+        self.assertIn("/api/chat/rename", hud_js)
+        self.assertIn('confirm("Delete this chat?")', hud_js)
 
     def test_open_chat_switches_active_chat_restores_history_and_updates_title(self):
         self.request("POST", "/api/chat", {"message": "Alpha topic"})

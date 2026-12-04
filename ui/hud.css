@@ -14,8 +14,17 @@
   --text-main: #d9f1ff;
   --text-dim: #5d849c;
   --text-muted: #84adc4;
-  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
-  --font-mono: 'Consolas', 'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace;
+  --font-sans: var(--kai-font, 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif);
+  --font-mono: var(--kai-mono, 'Consolas', 'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace);
+  --kai-card-border: var(--border-subtle);
+  --kai-card-bg: rgba(5, 16, 28, 0.72);
+  --kai-input-bg: rgba(2, 9, 17, 0.95);
+  --kai-input-border: var(--border-subtle);
+  --kai-input-color: var(--text-main);
+  --kai-label-color: var(--text-muted);
+  --kai-muted: var(--text-muted);
+  --kai-accent: var(--accent-cyan);
+  --kai-accent-text: var(--accent-cyan);
 }
 
 *, *::before, *::after {
@@ -452,6 +461,40 @@ button.topbar-btn:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.hud-chat-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-chat-row .hud-chat-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.hud-chat-act-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  padding: 4px 6px;
+  border-radius: 2px;
+  cursor: pointer;
+  flex: none;
+}
+
+.hud-chat-act-btn:hover {
+  border-color: var(--border-subtle);
+  color: var(--accent-cyan);
+  background: rgba(var(--accent-cyan-rgb), 0.12);
+}
+
+.hud-chat-act-btn.del:hover {
+  border-color: rgba(255, 59, 92, 0.5);
+  color: var(--accent-danger);
+  background: rgba(255, 59, 92, 0.12);
 }
 
 .hud-chat-empty {
@@ -1221,10 +1264,43 @@ button.topbar-btn:disabled {
 }
 
 .hud-modal {
-  width: min(410px, 92vw);
-  max-height: 85vh;
+  width: min(500px, 94vw);
+  max-height: 86vh;
   background: rgba(5, 16, 28, 0.97);
   border: 1px solid var(--border-bright);
+  font-family: var(--font-sans);
+}
+
+.hud-modal .btn {
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  color: var(--text-main);
+  padding: 6px 12px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.hud-modal .btn:hover:not(:disabled) {
+  border-color: var(--accent-cyan);
+}
+
+.hud-modal .btn.primary {
+  background: rgba(var(--accent-cyan-rgb), 0.22);
+  border-color: var(--accent-cyan);
+  color: var(--accent-cyan);
+  font-weight: 600;
+}
+
+.hud-modal .btn.ghost {
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.hud-modal .btn.ghost:hover:not(:disabled) {
+  color: var(--text-main);
+  background: rgba(var(--accent-cyan-rgb), 0.12);
 }
 
 .modal-body {
