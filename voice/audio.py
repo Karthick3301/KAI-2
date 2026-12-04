@@ -236,3 +236,141 @@ class SoundDeviceRecorder(AudioRecorder):
             print(f"[Voice] Ignoring silence/noise (rms={rms:.4f}, peak={peak:.4f})")
             return None
         return audio
+
+
+class PushToTalkRecorder:
+    """Manual start/stop microphone recorder for push-to-talk (no VAD auto-stop)."""
+
+    def __init__(
+        self,
+        device: Optional[str] = None,
+        sample_rate: int = 16000,
+        frame_ms: int = 30,
+        max_duration_s: float = 120.0,
+        min_duration_s: float = 0.1,
+        min_rms: float = 0.008,
+        min_peak: float = 0.02,
+    ) -> None:
+        self.device = parse_device_setting(device)
+        self.sample_rate = int(sample_rate)
+        self.frame_ms = int(frame_ms)
+        self.frame_samples = max(1, int(self.sample_rate * self.frame_ms / 1000))
+        self.max_duration_s = float(max_duration_s)
+        self.min_duration_s = float(min_duration_s)
+        self.min_rms = float(min_rms)
+        self.min_peak = float(min_peak)
+        self._max_samples = max(self.frame_samples, int(self.max_duration_s * self.sample_rate))
+        self._min_samples = max(1, int(self.min_duration_s * self.sample_rate))
+
+        self._lock = threading.Lock()
+        self._stream: Any = None
+        self._recording = False
+        self._chunks: List[Any] = []
+        self._total_samples = 0
+
+    @property
+    def is_recording(self) -> bool:
+        with self._lock:
+            return self._recording
+
+    def _on_audio(self, indata: Any) -> None:
+        import numpy as np
+
+        chunk = np.asarray(indata, dtype=np.float32)
+        if chunk.ndim > 1:
+            chunk = chunk[:, 0]
+        chunk = chunk.reshape(-1).copy()
+        if chunk.size == 0:
+            return
+        with self._lock:
+            if not self._recording or self._total_samples >= self._max_samples:
+                return
+            remaining = self._max_samples - self._total_samples
+            if chunk.size > remaining:
+                chunk = chunk[:remaining]
+            self._chunks.append(chunk)
+            self._total_samples += int(chunk.size)
+
+    def start(self) -> bool:
+        """Start capturing microphone audio until stop() or cancel() is called."""
+        sd = _import_sounddevice()
+        if sd is None:
+            return False
+
+        with self._lock:
+            if self._recording:
+                return False
+            self._chunks = []
+            self._total_samples = 0
+
+            def _callback(indata, frames, time_info, status) -> None:  # type: ignore[no-untyped-def]
+                self._on_audio(indata)
+
+            try:
+                stream = sd.InputStream(
+                    samplerate=self.sample_rate,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=self.frame_samples,
+                    device=self.device,
+                    callback=_callback,
+                )
+                stream.start()
+            except Exception as exc:
+                print(f"[Voice] Microphone error: {exc}")
+                self._stream = None
+                self._recording = False
+                return False
+
+            self._stream = stream
+            self._recording = True
+            print(f"[Voice] Push-to-talk recording started using mic: {describe_mic_device(self.device)}")
+            return True
+
+    def _close_stream_unlocked(self) -> None:
+        stream = self._stream
+        self._stream = None
+        self._recording = False
+        if stream is not None:
+            try:
+                stream.stop()
+            except Exception:
+                pass
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def stop(self) -> Optional[Any]:
+        """Stop recording and return 1D float32 audio, or None if too short or silent/noise."""
+        import numpy as np
+
+        with self._lock:
+            if not self._recording and not self._chunks:
+                return None
+            self._close_stream_unlocked()
+            chunks = self._chunks
+            self._chunks = []
+            self._total_samples = 0
+
+        if not chunks:
+            return None
+        arr = np.concatenate(chunks).astype(np.float32, copy=False).reshape(-1)
+        if arr.size < self._min_samples:
+            return None
+        rms = compute_rms(arr)
+        peak = float(np.max(np.abs(arr)))
+        if rms < self.min_rms or peak < self.min_peak:
+            print(f"[Voice] Ignoring silence/noise (rms={rms:.4f}, peak={peak:.4f})")
+            return None
+        return arr
+
+    def cancel(self) -> None:
+        """Stop recording and discard any captured audio."""
+        with self._lock:
+            self._close_stream_unlocked()
+            self._chunks = []
+            self._total_samples = 0
+
+    def close(self) -> None:
+        self.cancel()

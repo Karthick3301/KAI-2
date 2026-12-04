@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from pathlib import Path
 from typing import Any, Optional
@@ -27,6 +28,18 @@ def _import_faster_whisper():
             _MISSING_FW_WARNED = True
             print("faster-whisper is not installed. Install it with: pip install faster-whisper")
         return None
+
+
+def _normalize_for_echo_check(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def _is_prompt_echo(text: str, initial_prompt: Optional[str]) -> bool:
+    if not text or not initial_prompt:
+        return False
+    norm_text = _normalize_for_echo_check(text)
+    norm_prompt = _normalize_for_echo_check(initial_prompt)
+    return bool(norm_text and norm_prompt and norm_text == norm_prompt)
 
 
 class FasterWhisperSTT(STTEngine):
@@ -72,7 +85,12 @@ class FasterWhisperSTT(STTEngine):
             )
             return self._model
 
-    def transcribe(self, audio: Any, language: Optional[str] = None) -> str:
+    def transcribe(
+        self,
+        audio: Any,
+        language: Optional[str] = None,
+        initial_prompt: Optional[str] = None,
+    ) -> str:
         if audio is None:
             return ""
         model = self._ensure_model()
@@ -97,23 +115,40 @@ class FasterWhisperSTT(STTEngine):
             return ""
 
         lang = (language or self.language or "en").strip() or "en"
+        prompt = (initial_prompt or "").strip() or None
+        kwargs: dict[str, Any] = {
+            "language": lang,
+            "beam_size": 5,
+            "vad_filter": True,
+            "condition_on_previous_text": False,
+            "no_speech_threshold": 0.6,
+        }
+        if prompt:
+            kwargs["initial_prompt"] = prompt
+
         try:
-            segments, _info = model.transcribe(
-                arr,
-                language=lang,
-                beam_size=5,
-                vad_filter=True,
-                condition_on_previous_text=False,
-                no_speech_threshold=0.6,
-            )
+            segments, _info = model.transcribe(arr, **kwargs)
         except TypeError:
-            segments, _info = model.transcribe(arr, language=lang, beam_size=5, vad_filter=True)
+            fallback_kwargs: dict[str, Any] = {
+                "language": lang,
+                "beam_size": 5,
+                "vad_filter": True,
+            }
+            if prompt:
+                fallback_kwargs["initial_prompt"] = prompt
+            try:
+                segments, _info = model.transcribe(arr, **fallback_kwargs)
+            except TypeError:
+                segments, _info = model.transcribe(arr, language=lang, beam_size=5, vad_filter=True)
 
         parts = []
         for seg in segments:
-            if getattr(seg, "no_speech_prob", 0.0) > 0.7:
+            if getattr(seg, "no_speech_prob", 0.0) > 0.6:
                 continue
             text = getattr(seg, "text", "").strip()
             if text:
                 parts.append(text)
-        return " ".join(parts).strip()
+        transcript = " ".join(parts).strip()
+        if _is_prompt_echo(transcript, prompt):
+            return ""
+        return transcript

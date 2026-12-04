@@ -63,10 +63,17 @@ class FakeSTTEngine(STTEngine):
         self.transcripts = list(transcripts or [])
         self.seen_audio: List[Any] = []
         self.seen_languages: List[str] = []
+        self.seen_prompts: List[Optional[str]] = []
 
-    def transcribe(self, audio: Any, language: str = "en") -> str:
+    def transcribe(
+        self,
+        audio: Any,
+        language: str = "en",
+        initial_prompt: Optional[str] = None,
+    ) -> str:
         self.seen_audio.append(audio)
         self.seen_languages.append(language)
+        self.seen_prompts.append(initial_prompt)
         if self.transcripts:
             return self.transcripts.pop(0)
         if isinstance(audio, str):
