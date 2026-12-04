@@ -5,15 +5,18 @@
   const $ = (id) => document.getElementById(id);
 
   /* ---------- Core State ---------- */
-  let currentState = "IDLE"; // IDLE | LISTENING | THINKING | SPEAKING | MUTED
+  let currentState = "IDLE"; // IDLE | LISTENING | THINKING | SPEAKING
   let hudVisualMode = localStorage.getItem("kai-hud-visual") || "holo"; // holo | reactor
   let isBusy = false;
-  let speakEnabled = false;
+  let speakEnabled = localStorage.getItem("kai-hud-speak") === "on";
   let streamAbort = null;
-  let pttMode = localStorage.getItem("kai-hud-ptt") === "on";
-  let wakeWordOn = false;
-  let serverVoiceState = { enabled: false, state: "idle", muted: false, tts_engine: "piper", tts_voice: "", wake_model: "hey_jarvis" };
   let cachedState = {};
+  let selectedMicDevice = "";
+  let micState = "idle"; // "idle" | "listening" | "transcribing"
+  let micSessionToken = 0;
+  let micMaxTimer = 0;
+  let micNoticeTimer = 0;
+  let activeUtterances = 0;
 
   /* ---------- Accent Color Wheel & Theme ---------- */
   function hexToRgb(hex) {
@@ -622,11 +625,7 @@
   async function stopActiveReplyIfBusy(confirmMessage, timeoutErrorMessage) {
     if (!isBusy) return true;
     if (!window.confirm(confirmMessage)) return false;
-    if (streamAbort) streamAbort.abort();
-    sendVoiceAction({ action: "stop" });
-    if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
-      window.speechSynthesis.cancel();
-    }
+    interruptAll();
     const free = await waitUntilNotBusy(5000);
     if (!free) {
       appendMessage("SYSTEM", timeoutErrorMessage);
@@ -637,6 +636,8 @@
 
   async function startNewChat() {
     if (isStartingNewChat) return;
+    resetHudMic(true);
+    speakReset();
     const hasHistory = Array.isArray(cachedState.history) && cachedState.history.length > 0;
     if (!isBusy && !hasHistory) return;
 
@@ -646,11 +647,6 @@
         "Error: KAI is still busy. Could not start a new chat."
       );
       if (!ok) return;
-    } else {
-      sendVoiceAction({ action: "stop" });
-      if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
-        window.speechSynthesis.cancel();
-      }
     }
 
     isStartingNewChat = true;
@@ -852,73 +848,337 @@
   setInterval(loadTasks, 10000);
   loadTasks();
 
-  /* ---------- Server Voice Controls ---------- */
-  function applyVoiceState(vs) {
-    if (!vs) return;
-    serverVoiceState = vs;
-    speakEnabled = Boolean(vs.enabled);
+  /* ---------- Browser Read-Aloud & Push-to-Talk Voice ---------- */
+  let speakBuf = "";
+  let inCodeBlock = false;
+  let spokeCodeNotice = false;
+  let isFirstUtterance = true;
 
-    if ($("statusVoice")) $("statusVoice").textContent = String(vs.tts_engine || "piper").toUpperCase();
+  function syncStopBtn() {
+    if ($("stopBtn")) {
+      $("stopBtn").disabled = !(isBusy || micState === "listening" || activeUtterances > 0);
+    }
+  }
+
+  function applySpeakToggle() {
+    if ($("statusVoice")) $("statusVoice").textContent = speakEnabled ? "BROWSER" : "OFF";
     if ($("speakToggleBtn")) {
       $("speakToggleBtn").setAttribute("aria-pressed", String(speakEnabled));
-      $("speakToggleBtn").textContent = speakEnabled ? (vs.muted ? "VOICE: MUTED" : "VOICE: LIVE") : "VOICE: OFF";
-      $("speakToggleBtn").classList.toggle("active", speakEnabled && !vs.muted);
+      $("speakToggleBtn").textContent = speakEnabled ? "VOICE: ON" : "VOICE: OFF";
+      $("speakToggleBtn").classList.toggle("active", speakEnabled);
     }
+  }
+  applySpeakToggle();
+
+  function cleanForSpeech(text) {
+    let s = (text || "").replace(/```[\s\S]*?```/g, " Here is the code snippet. ");
+    s = s.replace(/`([^`]+)`/g, "$1");
+    s = s.replace(/\[([^\]]+)\]\((?:https?:\/\/|www\.)[^)]+\)/g, "$1");
+    s = s.replace(/https?:\/\/\S+|www\.\S+/gi, "");
+    s = s.replace(/^\s{0,3}(?:#{1,6}\s+|>\s+|[-*+]\s+)/gm, "");
+    s = s.replace(/(\*{1,3}|_{1,3}|~~)/g, "");
+    s = s.replace(/\s+/g, " ").trim();
+    return s;
+  }
+
+  function findSentenceSplit(str, minLen) {
+    if (str.length < minLen) return -1;
+    const re = /[.!?](?:\s+|$)/g;
+    let m;
+    while ((m = re.exec(str)) !== null) {
+      if (m.index + 1 >= minLen) return m.index + m[0].length;
+    }
+    if (str.length > 600) {
+      const cut = str.lastIndexOf(" ", 600);
+      if (cut >= 200) return cut + 1;
+    }
+    return -1;
+  }
+
+  function speakUtter(text) {
+    if (!speakEnabled || !("speechSynthesis" in window)) return;
+    const cleaned = cleanForSpeech(text);
+    if (!cleaned) return;
+    const u = new SpeechSynthesisUtterance(cleaned);
+    u.onstart = () => {
+      activeUtterances++;
+      if (!isBusy && micState === "idle") setState("SPEAKING");
+      syncStopBtn();
+    };
+    const onDone = () => {
+      activeUtterances = Math.max(0, activeUtterances - 1);
+      if (activeUtterances === 0 && !isBusy && micState === "idle") setState("IDLE");
+      syncStopBtn();
+    };
+    u.onend = onDone;
+    u.onerror = onDone;
+    if (window.speechSynthesis.paused) {
+      try { window.speechSynthesis.resume(); } catch (e) {}
+    }
+    window.speechSynthesis.speak(u);
+  }
+
+  function speakReset() {
+    speakBuf = "";
+    inCodeBlock = false;
+    spokeCodeNotice = false;
+    isFirstUtterance = true;
+    activeUtterances = 0;
+    try {
+      if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
+        window.speechSynthesis.cancel();
+      }
+    } catch (e) {}
+    syncStopBtn();
+  }
+
+  function speakChunk(piece) {
+    try {
+      if (!speakEnabled || !piece || !("speechSynthesis" in window)) return;
+      speakBuf += piece;
+      for (;;) {
+        speakBuf = speakBuf.replace(/^[\r\n]+/, "");
+        const fenceIdx = speakBuf.indexOf("```");
+        if (fenceIdx !== -1) {
+          if (!inCodeBlock) {
+            const before = speakBuf.slice(0, fenceIdx);
+            speakBuf = speakBuf.slice(fenceIdx + 3);
+            inCodeBlock = true;
+            if (before.trim()) speakUtter(before);
+            if (!spokeCodeNotice) {
+              speakUtter("Here is the code snippet.");
+              spokeCodeNotice = true;
+            }
+            continue;
+          } else {
+            speakBuf = speakBuf.slice(fenceIdx + 3);
+            inCodeBlock = false;
+            continue;
+          }
+        }
+        if (inCodeBlock) {
+          if (speakBuf.length > 300) speakBuf = speakBuf.slice(-150);
+          break;
+        }
+        const minLen = isFirstUtterance ? 90 : 380;
+        const cutIdx = findSentenceSplit(speakBuf, minLen);
+        if (cutIdx > 0) {
+          const chunk = speakBuf.slice(0, cutIdx);
+          speakBuf = speakBuf.slice(cutIdx);
+          isFirstUtterance = false;
+          speakUtter(chunk);
+          continue;
+        }
+        break;
+      }
+    } catch (e) {}
+  }
+
+  function speakFlush() {
+    try {
+      if (!speakEnabled || !("speechSynthesis" in window)) { speakBuf = ""; return; }
+      if (!inCodeBlock && speakBuf.trim()) speakUtter(speakBuf);
+      speakBuf = "";
+      inCodeBlock = false;
+      spokeCodeNotice = false;
+      isFirstUtterance = true;
+    } catch (e) { speakBuf = ""; isFirstUtterance = true; }
+  }
+
+  function speakReply(text) {
+    if (!speakEnabled || !text) return;
+    speakReset();
+    speakChunk(text);
+    speakFlush();
+  }
+
+  function setHudMicStatus(text, isError = false, autoHideMs = 0) {
+    const box = $("hudMicStatus");
+    if (micNoticeTimer) { clearTimeout(micNoticeTimer); micNoticeTimer = 0; }
+    if (!box) return;
+    if (!text) {
+      box.textContent = "";
+      box.style.color = "var(--accent-cyan)";
+      box.hidden = true;
+      return;
+    }
+    box.textContent = text;
+    box.style.color = isError ? "#ff4d6d" : "var(--accent-cyan)";
+    box.hidden = false;
+    if (autoHideMs > 0) {
+      micNoticeTimer = setTimeout(() => {
+        if (micState === "idle") setHudMicStatus("");
+      }, autoHideMs);
+    }
+  }
+
+  function resetHudMic(stopServer = false) {
+    const wasListening = micState === "listening";
+    micSessionToken++;
+    if (micMaxTimer) { clearTimeout(micMaxTimer); micMaxTimer = 0; }
+    micState = "idle";
     if ($("micBtn")) {
-      const listening = vs.state === "listening";
-      $("micBtn").classList.toggle("active", listening);
-      $("micBtn").textContent = listening ? "MIC ACTIVE" : "MIC";
-    }
-    if ($("muteBtn")) {
-      $("muteBtn").classList.toggle("active", Boolean(vs.muted));
-      $("muteBtn").textContent = vs.muted ? "MIC MUTED" : "MUTE";
+      $("micBtn").disabled = false;
+      $("micBtn").classList.remove("active");
+      $("micBtn").textContent = "MIC";
+      $("micBtn").setAttribute("aria-pressed", "false");
+      $("micBtn").title = "Click to talk (push-to-talk)";
     }
     if ($("footerMicDot") && $("footerMicText")) {
-      $("footerMicDot").className = `dot ${vs.muted ? "muted" : speakEnabled ? "live" : ""}`;
-      $("footerMicText").textContent = vs.muted ? "MUTED" : speakEnabled ? "LIVE" : "OFF";
+      $("footerMicDot").className = "dot";
+      $("footerMicText").textContent = "OFF";
     }
-    if ($("wakeWordState")) {
-      wakeWordOn = Boolean(vs.enabled && !pttMode);
-      $("wakeWordState").textContent = wakeWordOn ? "ON" : "OFF";
-    }
-    if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
-
-    if (!isBusy) {
-      const mapped = String(vs.state || "idle").toUpperCase();
-      if (["IDLE", "LISTENING", "THINKING", "SPEAKING", "MUTED"].includes(mapped)) setState(mapped);
-      if ($("stopBtn")) $("stopBtn").disabled = vs.state !== "speaking";
-    }
-  }
-
-  async function sendVoiceAction(payload) {
-    try {
-      const res = await fetch("/api/voice", {
+    setHudMicStatus("");
+    syncStopBtn();
+    if (stopServer && wasListening) {
+      fetch("/api/voice/stop", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (res.ok) applyVoiceState(await res.json());
-    } catch (e) {}
+        body: "{}",
+      }).catch(() => {});
+    }
   }
 
-  async function pollVoiceState() {
+  async function postVoiceJson(path) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || data.error) {
+      throw new Error(data.error || `Request failed (HTTP ${res.status})`);
+    }
+    return data;
+  }
+
+  function appendHudTranscript(text) {
+    const cmdInput = $("cmdInput");
+    if (!cmdInput) return;
+    const spoken = String(text || "").trim();
+    if (!spoken) return;
+    const existing = cmdInput.value;
+    if (!existing) {
+      cmdInput.value = spoken;
+    } else if (/\s$/.test(existing)) {
+      cmdInput.value = existing + spoken;
+    } else {
+      cmdInput.value = existing + " " + spoken;
+    }
+    cmdInput.style.height = "auto";
+    cmdInput.style.height = Math.min(70, cmdInput.scrollHeight) + "px";
+    cmdInput.focus();
+  }
+
+  async function startHudMic() {
+    if (isBusy || micState !== "idle") return;
+    const token = ++micSessionToken;
+    micState = "listening";
+    if ($("micBtn")) {
+      $("micBtn").classList.add("active");
+      $("micBtn").textContent = "MIC ACTIVE";
+      $("micBtn").setAttribute("aria-pressed", "true");
+      $("micBtn").title = "Listening... click to stop";
+    }
+    if ($("footerMicDot") && $("footerMicText")) {
+      $("footerMicDot").className = "dot live";
+      $("footerMicText").textContent = "LIVE";
+    }
+    setHudMicStatus("Listening...");
+    setState("LISTENING");
+    syncStopBtn();
+
+    if (micMaxTimer) clearTimeout(micMaxTimer);
+    micMaxTimer = setTimeout(() => {
+      if (micState === "listening" && token === micSessionToken) {
+        stopHudMic();
+      }
+    }, 120000);
+
     try {
-      const res = await fetch("/api/voice/state", { cache: "no-store" });
-      if (res.ok) applyVoiceState(await res.json());
-    } catch (e) {}
+      await postVoiceJson("/api/voice/start");
+      if (token !== micSessionToken) {
+        fetch("/api/voice/stop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        }).catch(() => {});
+      }
+    } catch (err) {
+      if (token !== micSessionToken) return;
+      resetHudMic(false);
+      if (!isBusy) setState("IDLE");
+      setHudMicStatus(err.message || "Could not start microphone.", true, 5000);
+    }
   }
-  setInterval(pollVoiceState, 1000);
-  pollVoiceState();
 
-  if ($("speakToggleBtn")) $("speakToggleBtn").onclick = () => sendVoiceAction({ action: "toggle" });
-  if ($("micBtn")) $("micBtn").onclick = () => sendVoiceAction({ action: "listen_once" });
-  if ($("muteBtn")) $("muteBtn").onclick = () => sendVoiceAction({ action: "toggle_mute" });
-  if ($("stopBtn")) {
-    $("stopBtn").onclick = () => {
-      if (streamAbort) streamAbort.abort();
-      sendVoiceAction({ action: "stop" });
-      setState(serverVoiceState.muted ? "MUTED" : "IDLE");
+  async function stopHudMic() {
+    if (micState !== "listening") return;
+    const token = micSessionToken;
+    if (micMaxTimer) { clearTimeout(micMaxTimer); micMaxTimer = 0; }
+    micState = "transcribing";
+    if ($("micBtn")) {
+      $("micBtn").disabled = true;
+      $("micBtn").classList.remove("active");
+      $("micBtn").textContent = "TRANSCRIBING";
+      $("micBtn").setAttribute("aria-pressed", "false");
+    }
+    if ($("footerMicDot") && $("footerMicText")) {
+      $("footerMicDot").className = "dot";
+      $("footerMicText").textContent = "OFF";
+    }
+    setHudMicStatus("Transcribing...");
+    setState("THINKING");
+    syncStopBtn();
+
+    try {
+      const data = await postVoiceJson("/api/voice/stop");
+      if (token !== micSessionToken) return;
+      resetHudMic(false);
+      if (!isBusy) setState("IDLE");
+      const text = String(data.text || "").trim();
+      if (text) {
+        appendHudTranscript(text);
+      } else {
+        setHudMicStatus("Didn't catch that", false, 3500);
+      }
+    } catch (err) {
+      if (token !== micSessionToken) return;
+      resetHudMic(false);
+      if (!isBusy) setState("IDLE");
+      setHudMicStatus(err.message || "Transcription failed.", true, 5000);
+    }
+  }
+
+  function interruptAll() {
+    if (streamAbort) streamAbort.abort();
+    speakReset();
+    if (micState !== "idle") resetHudMic(true);
+    if (!isBusy) setState("IDLE");
+    syncStopBtn();
+  }
+
+  if ($("speakToggleBtn")) {
+    $("speakToggleBtn").onclick = () => {
+      speakEnabled = !speakEnabled;
+      localStorage.setItem("kai-hud-speak", speakEnabled ? "on" : "off");
+      applySpeakToggle();
+      if (!speakEnabled) {
+        speakReset();
+        if (!isBusy && micState === "idle") setState("IDLE");
+      }
     };
+  }
+  if ($("micBtn")) {
+    $("micBtn").onclick = () => {
+      if (isBusy) return;
+      if (micState === "idle") startHudMic();
+      else if (micState === "listening") stopHudMic();
+    };
+  }
+  if ($("stopBtn")) {
+    $("stopBtn").onclick = interruptAll;
   }
 
   /* ---------- Menus (Setup, Controls & Chats) ---------- */
@@ -1078,26 +1338,6 @@
     if (!e.target.closest(".menu-anchor")) closeAllMenus();
   });
 
-  if ($("menuWakeWordBtn")) {
-    $("menuWakeWordBtn").onclick = () => {
-      pttMode = false;
-      localStorage.setItem("kai-hud-ptt", "off");
-      sendVoiceAction({ action: "toggle" });
-      closeAllMenus();
-    };
-  }
-  if ($("menuPttBtn")) {
-    $("menuPttBtn").onclick = () => {
-      pttMode = !pttMode;
-      localStorage.setItem("kai-hud-ptt", pttMode ? "on" : "off");
-      if ($("pttState")) $("pttState").textContent = pttMode ? "ON" : "OFF";
-      if (pttMode && serverVoiceState.enabled) {
-        sendVoiceAction({ action: "disable" });
-      }
-      appendMessage("SYSTEM", `Push-to-talk ${pttMode ? "enabled (use MIC button)" : "disabled"}.`);
-      closeAllMenus();
-    };
-  }
   if ($("menuHudModeBtn")) {
     if ($("hudModeState")) $("hudModeState").textContent = hudVisualMode === "reactor" ? "REACTOR CORE" : "HOLO CORE";
     $("menuHudModeBtn").onclick = () => {
@@ -1156,8 +1396,6 @@
       $("modalCustomise").hidden = false;
       $("custName").value = cachedState.name || "KAI";
       $("custRole").value = cachedState.role || "";
-      $("custTtsEngine").value = serverVoiceState.tts_engine || "piper";
-      $("custTtsVoice").value = serverVoiceState.tts_voice || "";
       drawColorWheel();
     } else if (viewName === "audio") {
       $("hudModalTitle").innerHTML = '<span class="accent-bar"></span> AUDIO DEVICES';
@@ -1272,11 +1510,6 @@
         appendMessage("SYSTEM", msg);
         return;
       }
-      await sendVoiceAction({
-        action: "set_settings",
-        tts_engine: $("custTtsEngine").value,
-        tts_voice: $("custTtsVoice").value.trim(),
-      });
       await loadState(false);
       closeModal();
     };
@@ -1285,6 +1518,13 @@
   // Audio Devices Modal
   async function loadAudioDevices() {
     try {
+      try {
+        const stRes = await fetch("/api/voice/state", { cache: "no-store" });
+        if (stRes.ok) {
+          const st = await stRes.json();
+          selectedMicDevice = String(st.mic_device || "");
+        }
+      } catch (e) {}
       const res = await fetch("/api/voice/devices", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
@@ -1294,25 +1534,25 @@
           const opt = document.createElement("option");
           opt.value = String(d.index);
           opt.textContent = d.name + (d.default ? " (Default)" : "");
-          if (String(d.index) === String(serverVoiceState.mic_device || "")) opt.selected = true;
+          if (String(d.index) === selectedMicDevice) opt.selected = true;
           $("micDeviceSelect").appendChild(opt);
-        });
-      }
-      if ($("speakerDeviceSelect")) {
-        $("speakerDeviceSelect").innerHTML = '<option value="">Default Speaker</option>';
-        (data.outputs || []).forEach((d) => {
-          const opt = document.createElement("option");
-          opt.value = String(d.index);
-          opt.textContent = d.name + (d.default ? " (Default)" : "");
-          if (String(d.index) === String(serverVoiceState.speaker_device || "")) opt.selected = true;
-          $("speakerDeviceSelect").appendChild(opt);
         });
       }
     } catch (e) {}
   }
   if ($("audioRefreshBtn")) $("audioRefreshBtn").onclick = loadAudioDevices;
-  if ($("micDeviceSelect")) $("micDeviceSelect").onchange = () => sendVoiceAction({ action: "set_devices", mic_device: $("micDeviceSelect").value });
-  if ($("speakerDeviceSelect")) $("speakerDeviceSelect").onchange = () => sendVoiceAction({ action: "set_devices", speaker_device: $("speakerDeviceSelect").value });
+  if ($("micDeviceSelect")) {
+    $("micDeviceSelect").onchange = async () => {
+      selectedMicDevice = $("micDeviceSelect").value;
+      try {
+        await fetch("/api/voice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "set_devices", mic_device: selectedMicDevice }),
+        });
+      } catch (e) {}
+    };
+  }
 
   // Memory Modal
   function renderMemoryModal(facts) {
@@ -1411,9 +1651,6 @@
     if (e.key === "F11") {
       e.preventDefault();
       toggleFullscreen();
-    } else if (e.key === "F4") {
-      e.preventDefault();
-      sendVoiceAction({ action: "toggle_mute" });
     } else if (e.ctrlKey && e.shiftKey && (e.key === "N" || e.key === "n")) {
       e.preventDefault();
       startNewChat();
@@ -1422,8 +1659,7 @@
         closeModal();
         return;
       }
-      sendVoiceAction({ action: "stop" });
-      if (streamAbort) streamAbort.abort();
+      interruptAll();
     }
   });
 
@@ -1453,9 +1689,10 @@
     appendMessage("YOU", text);
 
     isBusy = true;
+    speakReset();
     syncNewChatButton();
     setState("THINKING");
-    if ($("stopBtn")) $("stopBtn").disabled = false;
+    syncStopBtn();
     if ($("sendBtn")) $("sendBtn").disabled = true;
     streamAbort = new AbortController();
 
@@ -1497,6 +1734,7 @@
             fullReply += ev.text;
             renderMessageBody(replyBody, fullReply);
             if ($("chatLog")) $("chatLog").scrollTop = $("chatLog").scrollHeight;
+            speakChunk(ev.text);
           } else if (ev.type === "event") {
             if ($("orbLabel")) $("orbLabel").textContent = ev.text.toUpperCase();
             if (/^Using tool /i.test(ev.text || "")) {
@@ -1508,6 +1746,11 @@
             if (firstToken || (ev.reply && ev.reply !== fullReply)) {
               fullReply = ev.reply || "";
               renderMessageBody(replyBody, fullReply);
+            }
+            if (firstToken && ev.reply) {
+              speakReply(ev.reply);
+            } else {
+              speakFlush();
             }
             if (Array.isArray(ev.sources) && ev.sources.length && window.KaiMarkdown && typeof window.KaiMarkdown.renderSourcesRow === "function") {
               window.KaiMarkdown.renderSourcesRow(replyBody.parentElement, ev.sources);
@@ -1530,8 +1773,8 @@
     } finally {
       isBusy = false;
       streamAbort = null;
-      setState(serverVoiceState.muted ? "MUTED" : "IDLE");
-      if ($("stopBtn")) $("stopBtn").disabled = true;
+      if (micState === "idle" && activeUtterances === 0) setState("IDLE");
+      syncStopBtn();
       if ($("sendBtn")) $("sendBtn").disabled = false;
       if (cmdInput) cmdInput.focus();
       loadTasks();
@@ -1554,13 +1797,11 @@
       for (const n of notifs) {
         if (!seenNotificationIds.has(n.id)) {
           seenNotificationIds.add(n.id);
-          if (n.type === "voice_transcript") {
-            if (initialNotificationsLoaded) appendMessage(n.role === "user" ? "YOU" : "KAI", n.text);
-            continue;
-          }
+          if (n.type === "voice_transcript") continue;
           if (initialNotificationsLoaded || n.status === "missed") {
             if (n.status === "fired") {
               appendMessage("KAI", `🔔 [REMINDER] ${n.message}`);
+              if (speakEnabled) speakReply(`Reminder: ${n.message}`);
               chime = true;
             } else if (n.status === "missed") {
               appendMessage("SYSTEM", `⚠️ ${n.text}`);

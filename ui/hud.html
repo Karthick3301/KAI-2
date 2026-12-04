@@ -53,8 +53,6 @@
               <div class="dropdown-title"><span class="accent-bar"></span> CONTROLS</div>
               <button type="button" class="dropdown-item" id="menuFullscreenBtn">FULLSCREEN [F11]</button>
               <button type="button" class="dropdown-item" id="menuMorningBriefBtn">MORNING BRIEF: <span id="morningBriefState">OFF</span></button>
-              <button type="button" class="dropdown-item" id="menuWakeWordBtn">WAKE WORD: <span id="wakeWordState">OFF</span></button>
-              <button type="button" class="dropdown-item" id="menuPttBtn">PUSH-TO-TALK: <span id="pttState">OFF</span></button>
               <button type="button" class="dropdown-item" id="menuHudModeBtn">HUD: <span id="hudModeState">HOLO CORE</span></button>
             </div>
           </div>
@@ -266,11 +264,11 @@
           </button>
         </div>
 
+        <div id="hudMicStatus" role="status" aria-live="polite" hidden style="font-size:11px;letter-spacing:.05em;margin:4px 0 2px;color:var(--accent-cyan);"></div>
         <div class="cmd-actions">
-          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Hands-Free Voice Loop" aria-pressed="false">VOICE: OFF</button>
-          <button id="micBtn" type="button" class="hud-btn" title="Listen Once via Server Mic" aria-pressed="false">MIC</button>
-          <button id="muteBtn" type="button" class="hud-btn" title="Mute / Unmute Mic (F4)" aria-pressed="false">MUTE</button>
-          <button id="stopBtn" type="button" class="hud-btn danger" title="Interrupt Active Transmission / Playback (Esc)" disabled>INTERRUPT</button>
+          <button id="speakToggleBtn" type="button" class="hud-btn" title="Toggle Reply Read-Aloud" aria-pressed="false">VOICE: OFF</button>
+          <button id="micBtn" type="button" class="hud-btn" title="Click to talk (push-to-talk)" aria-pressed="false">MIC</button>
+          <button id="stopBtn" type="button" class="hud-btn danger" title="Interrupt Active Transmission / Playback / Mic (Esc)" disabled>INTERRUPT</button>
         </div>
       </section>
     </aside>
@@ -285,7 +283,6 @@
         <span class="footer-pill"><span id="desktopFlagDot" class="flag-dot"></span> DESKTOP CONTROL: <strong id="desktopFlagText">OFF</strong></span>
       </div>
       <div class="footer-right">
-        <span class="hotkey-hint">F4 MUTE</span>
         <span class="hotkey-hint">F11 FULLSCREEN</span>
         <span class="hotkey-hint">ESC INTERRUPT</span>
         <a href="/" class="footer-link">CLASSIC UI &#8599;</a>
@@ -309,18 +306,6 @@
           <label class="modal-label">YOUR NAME / ROLE NOTE
             <input id="custRole" type="text" class="modal-input" maxlength="200">
           </label>
-          <div class="modal-row-2">
-            <label class="modal-label">TTS ENGINE
-              <select id="custTtsEngine" class="modal-input">
-                <option value="piper">Piper (Offline)</option>
-                <option value="edge">Edge (Online)</option>
-                <option value="legacy">Legacy (pyttsx3)</option>
-              </select>
-            </label>
-            <label class="modal-label">TTS VOICE
-              <input id="custTtsVoice" type="text" class="modal-input" placeholder="Default voice">
-            </label>
-          </div>
           <div class="color-picker-block">
             <div class="color-picker-header">
               <span>UI COLOUR &mdash; drag the handle</span>
@@ -341,9 +326,6 @@
         <div id="modalAudio" class="modal-view" hidden>
           <label class="modal-label">MICROPHONE INPUT DEVICE
             <select id="micDeviceSelect" class="modal-input"></select>
-          </label>
-          <label class="modal-label">SPEAKER OUTPUT DEVICE
-            <select id="speakerDeviceSelect" class="modal-input"></select>
           </label>
           <div class="modal-actions">
             <button id="audioRefreshBtn" type="button" class="hud-btn">REFRESH DEVICES</button>
