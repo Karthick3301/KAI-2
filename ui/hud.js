@@ -1326,10 +1326,8 @@
       );
       if (!ok) return;
     } else {
-      sendVoiceAction({ action: "stop" });
-      if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
-        window.speechSynthesis.cancel();
-      }
+      resetHudMic(true);
+      speakReset();
     }
 
     isSwitchingChat = true;

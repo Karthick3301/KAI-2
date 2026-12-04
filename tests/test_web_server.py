@@ -1009,6 +1009,18 @@ class HudChatTests(unittest.TestCase):
         self.assertIn('"New chat started."', hud_js)
         self.assertIn('setState("IDLE")', hud_js)
 
+    def test_hud_open_chat_stops_mic_and_read_aloud_without_sendVoiceAction(self):
+        hud_js = (web_server.STATIC_DIR / "hud.js").read_text(encoding="utf-8")
+        self.assertNotIn("sendVoiceAction", hud_js)
+        start = hud_js.index("async function openHudChat(chatId)")
+        end = hud_js.index("if ($(\"chatsBtn\"))", start)
+        open_fn = hud_js[start:end]
+        self.assertIn("resetHudMic(true)", open_fn)
+        self.assertIn("speakReset()", open_fn)
+        self.assertLess(open_fn.index("resetHudMic(true)"), open_fn.index('fetch("/api/chat/open"'))
+        self.assertLess(open_fn.index("speakReset()"), open_fn.index('fetch("/api/chat/open"'))
+
+
 
 if __name__ == "__main__":
     unittest.main()
