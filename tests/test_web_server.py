@@ -1020,6 +1020,11 @@ class HudChatTests(unittest.TestCase):
         self.assertLess(open_fn.index("resetHudMic(true)"), open_fn.index('fetch("/api/chat/open"'))
         self.assertLess(open_fn.index("speakReset()"), open_fn.index('fetch("/api/chat/open"'))
 
+    def test_kai_state_ask_user_type_hints_resolve(self):
+        import typing
+        hints = typing.get_type_hints(web_server.KaiState.ask_user)
+        self.assertIn("is_alive", hints)
+
 
 
 if __name__ == "__main__":
