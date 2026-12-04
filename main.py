@@ -10,10 +10,6 @@ from typing import Optional
 
 from kai.core.config import Persona, get_config
 from kai.core.assistant import Assistant
-from voice import VOICE_IMPORT_ERROR, VOICE_SUPPORTED, get_engine, get_voice_input, speak_response
-
-VOICE_AVAILABLE = VOICE_SUPPORTED
-VOICE_MODE = False
 
 
 class Colors:
@@ -40,10 +36,7 @@ def print_color(text: str, color: str = "", bold: bool = False, end: str = "\n")
 def print_header() -> None:
     print_color("KAI — Personal AI Assistant", "CYAN", bold=True)
     print_color("=" * 50, "CYAN")
-    hint = "Type /help for commands"
-    if VOICE_AVAILABLE:
-        hint += " | /voice on to speak"
-    print_color(hint, "DIM")
+    print_color("Type /help for commands", "DIM")
     print()
 
 
@@ -56,23 +49,10 @@ def typed_input(prompt: str = "") -> str:
         return "/exit"
 
 
-def get_user_input(
-    prompt: str = "",
-    allow_voice: bool = True,
-    wake_enabled: bool = False,
-    wake_word: str = "hey kai",
-    stt_mode: str = "auto",
-) -> str:
+def get_user_input(prompt: str = "") -> str:
     try:
         if prompt:
             print_color(prompt, end="")
-        if allow_voice and VOICE_MODE:
-            spoken = get_voice_input(wake_enabled, wake_word, stt_mode)
-            if spoken:
-                print()
-                return spoken
-            print_color("(no speech heard, type instead)", "DIM")
-            print()
         return input()
     except (EOFError, KeyboardInterrupt):
         return "/exit"
@@ -85,12 +65,7 @@ def confirm_action(message: str) -> bool:
 
 
 def confirm_desktop_action(message: str) -> bool:
-    """Confirmation handler for desktop control tools.
-
-    Fails closed in voice mode. In interactive CLI, prompts the user.
-    """
-    if VOICE_MODE:
-        return False
+    """Confirmation handler for desktop control tools in interactive CLI."""
     return confirm_action(message)
 
 
@@ -123,8 +98,6 @@ def stream_response(assistant: Assistant, user_message: str) -> None:
         if not streamed.endswith(response):
             print(f"\n{response}", end="")
     print("\n")
-    if VOICE_MODE:
-        speak_response(response)
 
 
 def show_help() -> None:
@@ -141,19 +114,9 @@ def show_help() -> None:
     print("  /history           Show recent chat")
     print("  /info              Show configuration")
     print("  /exit              Quit")
-    if VOICE_AVAILABLE:
-        print("\nVoice:")
-        print("  /voice on          Listen each turn and speak replies")
-        print("  /voice off         Keyboard only (default)")
-        print("  /voice wake on     Require wake word before a spoken request")
-        print("  /voice wake off    Speak the full request directly")
-        print("  /voice test        Microphone and speaker check")
-    else:
-        print_color(f"\nVoice packages not installed: {VOICE_IMPORT_ERROR}", "DIM")
 
 
 def handle_command(command: str, assistant: Assistant, args: argparse.Namespace) -> bool:
-    global VOICE_MODE
     parts = command.strip().split(maxsplit=2)
     head = parts[0].lower() if parts else ""
     rest = command[len(parts[0]):].strip() if parts else ""
@@ -181,51 +144,6 @@ def handle_command(command: str, assistant: Assistant, args: argparse.Namespace)
         assistant.enable_tools(not assistant.tools_enabled)
         status = "enabled" if assistant.tools_enabled else "disabled"
         print_color(f"\nTools are now {status}", "GREEN")
-        return True
-
-    if head == "mute":
-        VOICE_MODE = False
-        print_color("\nVoice muted (listening stopped).", "YELLOW")
-        return True
-
-    if head == "voice":
-        action = rest.lower()
-        if action in ("mute", "unmute"):
-            if action == "mute":
-                VOICE_MODE = False
-                print_color("\nVoice muted.", "YELLOW")
-            else:
-                if not VOICE_AVAILABLE:
-                    print_color("\nVoice is unavailable.", "RED")
-                else:
-                    VOICE_MODE = True
-                    print_color("\nVoice unmuted.", "GREEN")
-            return True
-        if not VOICE_AVAILABLE:
-            print_color("\nVoice is unavailable. Install SpeechRecognition and pyttsx3.", "RED")
-            return True
-        if action in ("on", "enable"):
-            get_engine()
-            VOICE_MODE = True
-            print_color("\nVoice mode on. Speak after the prompt, or type instead if nothing is heard.", "GREEN")
-            return True
-        if action in ("off", "disable"):
-            VOICE_MODE = False
-            print_color("\nVoice mode off.", "GREEN")
-            return True
-        if action == "test":
-            print_color("\nTesting voice...", "YELLOW")
-            get_engine().test()
-            return True
-        if action in ("wake on", "wake"):
-            assistant.app_config.voice_wake_enabled = True
-            print_color(f"\nWake word on: say '{assistant.app_config.voice_wake_word}' first.", "GREEN")
-            return True
-        if action == "wake off":
-            assistant.app_config.voice_wake_enabled = False
-            print_color("\nWake word off.", "GREEN")
-            return True
-        print_color("\nUsage: /voice on | off | test | wake on | wake off", "YELLOW")
         return True
 
     if head in ("persona", "character"):
@@ -304,9 +222,6 @@ def handle_command(command: str, assistant: Assistant, args: argparse.Namespace)
         print(f"  Max tokens: {assistant.model_config.max_tokens}")
         print(f"  Tools: {'enabled' if assistant.tools_enabled else 'disabled'}")
         print(f"  Streaming: {'enabled' if assistant.streaming else 'disabled'}")
-        print(f"  Voice available: {VOICE_AVAILABLE}")
-        print(f"  Voice mode: {'on' if VOICE_MODE else 'off'}")
-        print(f"  Wake word: {'on' if assistant.app_config.voice_wake_enabled else 'off'} ({assistant.app_config.voice_wake_word})")
         print(f"  Persona: {assistant.persona.name}")
         print(f"  Workspace: {assistant.app_config.workspace_dir}")
         print(f"  Memories: {len(assistant.memory.facts)}")
@@ -336,7 +251,6 @@ def parse_arguments(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--no-tools", action="store_true", default=False)
     parser.add_argument("--clear", action="store_true", default=False, help="Clear session history on start")
     parser.add_argument("--debug", action="store_true", default=False)
-    parser.add_argument("--voice", action="store_true", default=False, help="Start with voice mode on")
     parser.add_argument("--no-stream", action="store_true", default=False)
     parser.add_argument("--history-file", default=None)
     parser.add_argument("--help", "-h", action="store_true", default=False)
@@ -363,7 +277,6 @@ def start_cli_scheduler(on_notify=None):
 
 
 def run_cli(args: argparse.Namespace) -> None:
-    global VOICE_MODE
     try:
         config = get_config()
         if args.no_tools:
@@ -381,19 +294,11 @@ def run_cli(args: argparse.Namespace) -> None:
         if args.clear:
             assistant.clear_history()
 
-        if args.voice:
-            if not VOICE_AVAILABLE:
-                print_color("Voice flag ignored; speech packages are not installed.", "YELLOW")
-            else:
-                get_engine()
-                VOICE_MODE = True
-
         print_header()
         print_color(f"Model: {assistant.model_config.name}", "WHITE")
         print_color(f"Provider: {assistant.model_config.provider}", "WHITE")
         print_color(f"Persona: {assistant.persona.name}", "WHITE")
         print_color(f"Tools: {'on' if assistant.tools_enabled else 'off'}", "WHITE")
-        print_color(f"Voice mode: {'on' if VOICE_MODE else 'off'}", "WHITE")
         print_color(f"Workspace: {assistant.app_config.workspace_dir}", "WHITE")
         print_color(f"Desktop control: {'on' if assistant.app_config.desktop_control else 'off'}", "WHITE")
         saved_turns = sum(1 for m in assistant.get_history() if m.role in ("user", "assistant"))
@@ -409,11 +314,7 @@ def run_cli(args: argparse.Namespace) -> None:
             while True:
                 try:
                     print_color(f"\n{Colors.GREEN}You:{Colors.RESET} ", end="")
-                    user_input = get_user_input(
-                        wake_enabled=assistant.app_config.voice_wake_enabled,
-                        wake_word=assistant.app_config.voice_wake_word,
-                        stt_mode=getattr(assistant.app_config, "voice_stt_mode", "auto"),
-                    )
+                    user_input = get_user_input()
                     if not user_input.strip():
                         continue
                     if user_input.startswith("/"):
@@ -446,7 +347,7 @@ def main() -> None:
 
     if args.help:
         print_header()
-        print("Usage: python main.py [--web | --window | --cli] [--ui classic|hud] [--port PORT] [--no-tools] [--clear] [--debug] [--voice] [--no-stream]")
+        print("Usage: python main.py [--web | --window | --cli] [--ui classic|hud] [--port PORT] [--no-tools] [--clear] [--debug] [--no-stream]")
         show_help()
         return
 

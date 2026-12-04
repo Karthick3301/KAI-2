@@ -1,54 +1,25 @@
-"""KAI voice package: local/offline voice pipeline + backward-compatible legacy exports."""
+"""KAI voice package: local push-to-talk microphone capture and faster-whisper STT."""
 
 from __future__ import annotations
 
-from voice.fakes import (
-    FakeAudioPlayer,
-    FakeAudioRecorder,
-    FakeSTTEngine,
-    FakeTTSEngine,
-    FakeWakeWordDetector,
+from voice.audio import (
+    PushToTalkRecorder,
+    compute_rms,
+    describe_mic_device,
+    list_audio_devices,
+    parse_device_setting,
 )
-from voice.interfaces import (
-    AudioPlayer,
-    AudioRecorder,
-    STTEngine,
-    TTSEngine,
-    WakeWordDetector,
-)
-from voice.legacy import (
-    VOICE_IMPORT_ERROR,
-    VOICE_SUPPORTED,
-    VoiceAssistant,
-    contains_wake_word,
-    get_engine,
-    get_stt_mode,
-    get_voice_input,
-    speak_response,
-)
-from voice.pipeline import VoicePipeline
-from voice.state import VoiceState, VoiceStateMachine
-from voice.wake import KeywordWakeWordDetector, OpenWakeWordDetector, create_wake_detector
+from voice.fakes import FakeSTTEngine
+from voice.interfaces import STTEngine
+from voice.stt import FasterWhisperSTT
 
 __all__ = [
-    "AudioPlayer",
-    "AudioRecorder",
-    "FakeAudioPlayer",
-    "FakeAudioRecorder",
     "FakeSTTEngine",
-    "FakeTTSEngine",
-    "FakeWakeWordDetector",
+    "FasterWhisperSTT",
+    "PushToTalkRecorder",
     "STTEngine",
-    "TTSEngine",
-    "VOICE_IMPORT_ERROR",
-    "VOICE_SUPPORTED",
-    "VoiceAssistant",
-    "VoiceState",
-    "VoiceStateMachine",
-    "WakeWordDetector",
-    "contains_wake_word",
-    "get_engine",
-    "get_stt_mode",
-    "get_voice_input",
-    "speak_response",
+    "compute_rms",
+    "describe_mic_device",
+    "list_audio_devices",
+    "parse_device_setting",
 ]

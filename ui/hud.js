@@ -1518,16 +1518,10 @@
   // Audio Devices Modal
   async function loadAudioDevices() {
     try {
-      try {
-        const stRes = await fetch("/api/voice/state", { cache: "no-store" });
-        if (stRes.ok) {
-          const st = await stRes.json();
-          selectedMicDevice = String(st.mic_device || "");
-        }
-      } catch (e) {}
       const res = await fetch("/api/voice/devices", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
+      selectedMicDevice = String(data.mic_device || "");
       if ($("micDeviceSelect")) {
         $("micDeviceSelect").innerHTML = '<option value="">Default Mic</option>';
         (data.inputs || []).forEach((d) => {
@@ -1545,10 +1539,10 @@
     $("micDeviceSelect").onchange = async () => {
       selectedMicDevice = $("micDeviceSelect").value;
       try {
-        await fetch("/api/voice", {
+        await fetch("/api/voice/device", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "set_devices", mic_device: selectedMicDevice }),
+          body: JSON.stringify({ mic_device: selectedMicDevice }),
         });
       } catch (e) {}
     };

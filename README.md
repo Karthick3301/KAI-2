@@ -33,7 +33,7 @@ It can search the web, read your documents, use tools, and remember facts you gi
 - "Used 2 tools" steps you can expand to see what KAI did
 - Works on a phone-sized screen
 
-**Voice** (optional): terminal `/voice on` needs `requirements-voice.txt`. Browser has built-in Mic (speak to type) + Speak (read replies) buttons using your browser's speech — no install, works best in Chrome/Edge. By default terminal (`VOICE_STT=auto`) tries offline first, then Google cloud. Set `VOICE_STT=offline` (+ `pocketsphinx`) to stay fully local — Google mode sends audio to Google.
+**Voice** (optional): Classic UI and HUD both support **push-to-talk** mic input (requires `requirements-voice.txt`: `sounddevice` + local `faster-whisper`) and **reply read-aloud** using your browser's built-in speech (`speechSynthesis`). Click Mic to record, click again to stop, and the transcript is placed into the message box without auto-sending.
 
 ## Safety choices
 
@@ -135,7 +135,6 @@ Run the interactive terminal CLI assistant:
 python main.py --cli
 python main.py --cli --clear      # fresh chat history
 python main.py --cli --no-tools
-python main.py --cli --voice
 ```
 
 Direct server start (without auto-launching UI):
@@ -167,26 +166,21 @@ KAI supports one-time reminders and recurring daily/weekday routines using only 
   - **Windows Toast**: Attempts an optional non-blocking Windows desktop toast notification if supported.
 - **HTTP API**: `GET/POST/DELETE /api/reminders`, `GET/POST/DELETE /api/routines`, and `GET /api/notifications`.
 
-## Hands-Free Voice Mode (Local & Offline)
+## Push-to-Talk Voice (Local & Offline)
 
-KAI supports optional server-side hands-free voice conversation (`sounddevice` capture/playback, `openWakeWord` wake phrase, `faster-whisper` CPU int8 STT, and `Piper` offline TTS). Voice is **OFF by default** and never listens until enabled.
+KAI supports optional local push-to-talk transcription (`sounddevice` capture + `faster-whisper` CPU int8 STT) and browser `speechSynthesis` reply read-aloud.
 
-- **Optional packages** (install only what you need):
+- **Optional packages**:
   ```powershell
-  pip install sounddevice faster-whisper piper-tts openwakeword onnxruntime
-  # Optional online TTS (sends text to Microsoft Edge):
-  pip install edge-tts
+  python -m pip install -r requirements-voice.txt
   ```
-- **Models folder**: Models download on first use into `models/` (git-ignored) with size notices printed before downloading.
+- **Models folder**: Whisper models download on first use into `models/` (git-ignored) with a size notice printed before downloading.
 - **Settings (`.env`)**:
-  - `VOICE_ENABLED=false`, `WAKE_MODEL=hey_jarvis` (or `keyword` fallback using Whisper, higher CPU), `WAKE_SENSITIVITY=0.5`
-  - `WHISPER_MODEL=base` (`tiny` | `base` | `small`), `WHISPER_LANGUAGE=en`
-  - `TTS_ENGINE=piper` (`piper` | `edge` | `legacy`), `TTS_VOICE=`, `MIC_DEVICE=`, `SPEAKER_DEVICE=`, `BARGE_IN=false`
-- **Controls & Safety**:
-  - **HUD (`/hud`)**: `VOICE: OFF/LIVE` toggle, `MIC` (single turn), `MUTE` (`F4`), `AUDIO` device dropdowns, and `STOP` (`Esc`). Fired reminders are spoken aloud when voice is on.
-  - **Classic UI (`/`)**: `Voice off/on` and `Mute` (`F4`) buttons in the header.
-  - **CLI (`--cli`)**: `/voice on`, `/voice off`, `/mute` (or `/voice mute`).
-  - **Confirm-risk tools**: Voice commands go through the exact same tool safety checks and **never** accept spoken confirmation; typed or UI button approval is always required.
+  - `WHISPER_MODEL=base` (`tiny` | `base` | `small`), `WHISPER_LANGUAGE=en`, `MIC_DEVICE=`
+- **Controls**:
+  - **Classic UI (`/`)**: Click the Mic button to start recording and click again to stop; transcribed text is inserted into the input box without auto-sending. Use the Speak button to toggle reply and reminder read-aloud.
+  - **HUD (`/hud`)**: Click **MIC** to start/stop push-to-talk, **VOICE: OFF/ON** to toggle read-aloud, **INTERRUPT** (`Esc`) to stop speech/recording/streaming, and **AUDIO DEVICES** to pick a microphone.
+  - **Assistant name hint**: Transcriptions pass the configured assistant persona name as a Whisper `initial_prompt` hint.
 
 ## Desktop control
 
@@ -242,10 +236,9 @@ How the pieces fit together is explained in [docs/ARCHITECTURE.md](docs/ARCHITEC
 | `kai/web/` | Local HTTP server & launcher: `web_server.py`, `launcher.py` |
 | `ui/` | Classic UI (`index.html`, `app.js`), Tactical HUD (`hud.html`, `hud.css`, `hud.js`), and shared `render-md.js` |
 | `desktop/` | Desktop control package: tool registry, safety checks, audit logger, file, app, and system tools |
-| `voice/` | Optional speech input and output (`pipeline.py`, `stt.py`, `tts.py`, `wake.py`, `audio.py`, `legacy.py`) |
+| `voice/` | Optional local push-to-talk capture and `faster-whisper` STT (`audio.py`, `stt.py`, `interfaces.py`, `fakes.py`) |
 | `tests/` | Automated Python (`test_*.py`) and JS (`test_render_md.js`) tests |
 | `docs/` | Architecture & planning docs (`ARCHITECTURE.md`, `DESKTOP_PLAN.md`) and screenshots |
-| `scripts/` | Manual voice smoke-test scripts |
 
 Created while running (git-ignored): `data/` (`chat_history.jsonl`, `chats/`, `memory.json`, `persona.json`, `logs/desktop_actions.log`), `workspace/` (including `workspace/data/reminders.json`), and `models/`.
 

@@ -295,15 +295,8 @@ class WebServerTests(ServerCase):
         resp, data = self.request("GET", "/api/routines")
         self.assertEqual(json.loads(data)["routines"], [])
 
-    def test_api_voice_state_devices_and_mute(self):
+    def test_api_voice_devices_and_extended_stats(self):
         from unittest import mock
-        # Initial state: voice off, idle, not muted
-        resp, data = self.request("GET", "/api/voice/state")
-        self.assertEqual(resp.status, 200)
-        st = json.loads(data)
-        self.assertFalse(st["enabled"])
-        self.assertEqual(st["state"], "idle")
-        self.assertFalse(st["muted"])
 
         # Devices endpoint
         with mock.patch("voice.audio.list_audio_devices", return_value={
@@ -314,27 +307,12 @@ class WebServerTests(ServerCase):
             self.assertEqual(resp.status, 200)
             devs = json.loads(data)
             self.assertEqual(devs["inputs"][0]["name"], "Built-in Mic")
-            self.assertEqual(devs["outputs"][0]["name"], "Speakers")
+            self.assertEqual(devs["mic_device"], "")
 
-        # Mute and unmute via POST /api/voice
-        resp, data = self.request("POST", "/api/voice", {"action": "mute"})
+        # Set mic device
+        resp, data = self.request("POST", "/api/voice/device", {"mic_device": "0"})
         self.assertEqual(resp.status, 200)
-        st = json.loads(data)
-        self.assertTrue(st["muted"])
-        self.assertEqual(st["state"], "muted")
-
-        resp, data = self.request("POST", "/api/voice", {"action": "unmute"})
-        self.assertEqual(resp.status, 200)
-        st = json.loads(data)
-        self.assertFalse(st["muted"])
-        self.assertEqual(st["state"], "idle")
-
-        # Set devices
-        resp, data = self.request("POST", "/api/voice", {"action": "set_devices", "mic_device": "0", "speaker_device": "1"})
-        self.assertEqual(resp.status, 200)
-        st = json.loads(data)
-        self.assertEqual(st["mic_device"], "0")
-        self.assertEqual(st["speaker_device"], "1")
+        self.assertEqual(json.loads(data)["mic_device"], "0")
 
         # Extended system stats
         resp, data = self.request("GET", "/api/system?extended=1")
@@ -344,12 +322,6 @@ class WebServerTests(ServerCase):
         self.assertIn("platform", ext)
         self.assertIn("gpu_percent", ext)
         self.assertIn("temp_c", ext)
-
-        # Voice settings update
-        resp, data = self.request("POST", "/api/voice", {"action": "set_settings", "tts_engine": "legacy", "tts_voice": "Kore"})
-        self.assertEqual(resp.status, 200)
-        st = json.loads(data)
-        self.assertEqual(st["tts_engine"], "legacy")
 
     def test_push_to_talk_start_stop_and_errors(self):
         from unittest import mock

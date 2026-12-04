@@ -47,7 +47,7 @@ One idea runs through everything: **`kai/core/assistant.py` is the only place th
 | `kai/tools/documents.py` | Reads PDF, Word and text files, splits them into chunks and picks the useful ones (`ChatDocuments`). |
 | `kai/tools/links.py` | `flatten_markdown_links`, `LinkFlattener`, `sanitize_reply_links`. |
 | `kai/tools/reminders.py` | Background scheduler, time parser, and `workspace/data/reminders.json` persistence. |
-| `voice/` | Optional voice mode (`pipeline.py`, `stt.py`, `tts.py`, `wake.py`, `audio.py`, `legacy.py`). Browser voice is built into `ui/app.js` via Web Speech API. |
+| `voice/` | Optional push-to-talk capture and local `faster-whisper` STT (`audio.py`, `stt.py`, `interfaces.py`, `fakes.py`). Browser read-aloud uses `window.speechSynthesis` in `ui/app.js` and `ui/hud.js`. |
 | `desktop/` | Desktop control package: tool registry, safety checks, audit logger, file, app, and system tools (Windows only). |
 | `tests/` | Automated Python (`test_*.py`) and JS (`test_render_md.js`) tests. |
 
@@ -191,7 +191,7 @@ Settings come from `.env`, read by `config.py`. The most important ones:
 | `OLLAMA_BASE_URL`, `OLLAMA_NUM_CTX` | Local Ollama address and context size |
 | `MAX_TOOL_ITERATIONS`, `MAX_TOOL_RESULT_CHARS` | Limits for the tool loop |
 | `ASSISTANT_NAME`, `ASSISTANT_ROLE`, `ASSISTANT_TONE`, `ASSISTANT_INSTRUCTIONS` | Default persona |
-| `VOICE_WAKE_WORD` | Wake word for voice mode (default `hey kai`) |
+| `WHISPER_MODEL`, `WHISPER_LANGUAGE`, `MIC_DEVICE` | Optional push-to-talk `faster-whisper` and microphone settings |
 
 ## 12. Testing
 

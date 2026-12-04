@@ -395,94 +395,6 @@ class DesktopControlLoopTests(unittest.TestCase):
         self.assertEqual(len(tool_msgs), 1)
         self.assertIn("denied by user", tool_msgs[0].content)
 
-    def test_voice_mode_fails_closed_for_confirm_risk_tools(self) -> None:
-        """In voice mode, confirm-risk tools must be denied without prompting."""
-        import main
-
-        bot = self._make_bot(provider="mistral", desktop_control=True)
-
-        # Set up main's voice-aware confirmation
-        bot.desktop_confirm = main.confirm_desktop_action
-
-        # Turn ON voice mode
-        with mock.patch.object(main, "VOICE_MODE", True):
-            call_chunk = {
-                "choices": [{
-                    "delta": {
-                        "tool_calls": [{
-                            "index": 0,
-                            "id": "c1",
-                            "function": {
-                                "name": "run_command",
-                                "arguments": json.dumps({"command": "ipconfig"}),
-                            },
-                        }]
-                    }
-                }]
-            }
-            final_chunk = {
-                "choices": [{
-                    "delta": {"content": "Command execution is not supported in voice mode."}
-                }]
-            }
-
-            responses = [
-                FakeSSEResponse([sse_data(call_chunk), "data: [DONE]"]),
-                FakeSSEResponse([sse_data(final_chunk), "data: [DONE]"]),
-            ]
-            resp_iter = iter(responses)
-
-            with mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
-                 mock.patch("builtins.input") as mock_input, \
-                 mock.patch("desktop.system_tools._run_process") as mock_proc:
-                reply = bot.chat("Run ipconfig", on_token=lambda t: None)
-                mock_input.assert_not_called()
-                mock_proc.assert_not_called()
-
-            tool_msgs = [m for m in bot.chat_history.messages if m.role == "tool"]
-            self.assertEqual(len(tool_msgs), 1)
-            self.assertIn("denied by user", tool_msgs[0].content)
-
-    def test_voice_mode_allows_safe_tools(self) -> None:
-        """Safe desktop tools (open_app, open_url, list_folder) should still execute in voice mode."""
-        import main
-
-        bot = self._make_bot(provider="mistral", desktop_control=True)
-        bot.desktop_confirm = main.confirm_desktop_action
-
-        with mock.patch.object(main, "VOICE_MODE", True):
-            call_chunk = {
-                "choices": [{
-                    "delta": {
-                        "tool_calls": [{
-                            "index": 0,
-                            "id": "c1",
-                            "function": {
-                                "name": "open_app",
-                                "arguments": json.dumps({"app_name": "calc"}),
-                            },
-                        }]
-                    }
-                }]
-            }
-            final_chunk = {
-                "choices": [{
-                    "delta": {"content": "Calculator opened."}
-                }]
-            }
-
-            responses = [
-                FakeSSEResponse([sse_data(call_chunk), "data: [DONE]"]),
-                FakeSSEResponse([sse_data(final_chunk), "data: [DONE]"]),
-            ]
-            resp_iter = iter(responses)
-
-            with mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)):
-                reply = bot.chat("Open calculator", on_token=lambda t: None)
-
-            self.assertEqual(reply, "Calculator opened.")
-            self.mock_startfile.assert_called_once_with("calc.exe")
-
     def test_web_ui_fails_closed_for_confirm_risk_tools(self) -> None:
         """In web UI, desktop confirm-risk tools must fail closed without hanging or calling ask_user."""
         bot = self._make_bot(provider="mistral", desktop_control=True)
@@ -636,12 +548,10 @@ class DesktopControlLoopTests(unittest.TestCase):
         self.assertEqual(len(tool_msgs), 2)
         self.assertIn("Blocked: the user did not approve 'open_app'", tool_msgs[1].content)
 
-    def test_open_url_after_web_search_denied_in_voice_mode(self) -> None:
-        """After reading web search content, open_url is denied in voice mode."""
-        import main
-
+    def test_open_url_after_web_search_denied_when_fail_closed(self) -> None:
+        """After reading web search content, open_url is denied when fail-closed (e.g. Web UI)."""
         bot = self._make_bot(provider="mistral", desktop_control=True)
-        bot.desktop_confirm = main.confirm_desktop_action
+        bot.desktop_confirm = lambda msg: False
 
         search_call = {
             "choices": [{
@@ -679,7 +589,6 @@ class DesktopControlLoopTests(unittest.TestCase):
         resp_iter = iter(responses)
 
         with mock.patch.object(tools.TOOLS_REGISTRY["web_search"], "func", side_effect=lambda query, max_results=5: "Untrusted search results"), \
-             mock.patch.object(main, "VOICE_MODE", True), \
              mock.patch("kai.core.assistant.request_with_retry", side_effect=lambda *a, **k: next(resp_iter)), \
              mock.patch("webbrowser.open") as mock_web_open:
             reply = bot.chat("Search python and open link", on_token=lambda t: None)
