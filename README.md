@@ -45,7 +45,7 @@ It works offline with a local model through **Ollama** (no API key needed), or w
 - Web search results, fetched pages, and attached documents are treated as **untrusted**; KAI asks for **Allow / Deny** approval before running `write_file` or `remember` (and `open_url` / `open_app`) after reading untrusted content
 - `web_fetch` blocks private/internal addresses (SSRF protection) and re-checks every redirect with pinned DNS
 - File tools are sandboxed to `workspace/`; the calculator uses a restricted AST evaluator with power limits
-- All HTML in model replies is escaped by `ui/render-md.js` before rendering markdown (`bold`, `italic`, inline code, code blocks, bullet lists, and `http`/`https` links only)
+- All HTML in model replies is escaped by `ui/render-md.js` before rendering markdown (bold, italic, inline code, fenced code blocks with language labels and `Copy code` buttons, `#`–`####` headings, bullet and numbered lists, `http`/`https` links, and inline/block math)
 - The web server binds to `127.0.0.1` only, validates `Host` and `Origin` headers, and caps request/upload sizes
 
 ## Setup (Windows)
@@ -186,4 +186,4 @@ node tests/test_render_md.js
 - **Keyword-based document search**: Document Q&A uses local TF/keyword matching rather than embeddings, so it may miss passages phrased with different words.
 - **Single active chat turn**: The server processes one chat request at a time (`409 KAI is busy` if another request arrives mid-reply).
 - **Windows-only desktop control**: Desktop tools (`os.startfile`, Recycle Bin shell API, desktop shortcuts) target Windows.
-- **Markdown rendering in `main`**: Classic UI and HUD share `ui/render-md.js`, which currently renders bold, italic, inline code, code blocks, bullet lists, and links (without code-block copy buttons or LaTeX math blocks).
+- **Markdown rendering**: Classic UI and HUD share `ui/render-md.js`, which renders bold, italic, inline code, fenced code blocks (with a language label and `Copy code` button), `#`–`####` headings, bullet and numbered lists, `http`/`https` links (markdown and bare URLs), and inline (`\(...\)`) / block (`\[...\]`, `$$...$$`) math via lightweight HTML/Unicode formatting (`formatMathHtml`).

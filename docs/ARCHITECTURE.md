@@ -157,7 +157,7 @@ This is simple keyword retrieval. It needs no embeddings and no extra model, so 
 | `POST /api/voice/start`, `/api/voice/stop`, `/api/voice/device`, `GET /api/voice/devices` | Local push-to-talk recording, transcription, and microphone selection. |
 | `GET /api/system`, `GET /api/activity`, `POST /api/open-url`, `POST /api/shortcut` | HUD telemetry gauges, recent tool/reminder activity, safe external link opening, and Windows desktop shortcut creation. |
 
-Both UIs render assistant replies through `ui/render-md.js`, which escapes all HTML via `escapeHtml()` before converting safe markdown constructs and `http`/`https` links.
+Both UIs render assistant replies through `ui/render-md.js`, which escapes all HTML via `escapeHtml()` before converting bold, italic, inline code, fenced code blocks (with a language label and `Copy code` button), `#`–`####` headings, bullet and numbered lists, `http`/`https` links, and inline (`\(...\)`) / block (`\[...\]`, `$$...$$`) math.
 
 ## 9. Safety design
 
