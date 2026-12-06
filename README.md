@@ -11,7 +11,7 @@ It works offline with a local model through **Ollama** (no API key needed), or w
 
 | Tactical HUD (`/hud`) | Shared Settings & Colour Wheel |
 |---|---|
-| *Screenshot placeholder: `docs/kai-hud.png`* | *Screenshot placeholder: `docs/kai-settings.png`* |
+| ![KAI tactical HUD](docs/kai-hud.png) | ![KAI shared settings](docs/kai-settings.png) |
 
 ## Key Features
 
