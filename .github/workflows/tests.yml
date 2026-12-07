@@ -30,4 +30,3 @@ jobs:
           node-version: "20"
       - name: Run JS tests
         run: node tests/test_render_md.js
-"
