@@ -1,5 +1,7 @@
 # KAI - Personal AI Assistant
 
+[![Tests](https://github.com/Karthick3301/KAI-2/actions/workflows/tests.yml/badge.svg)](https://github.com/Karthick3301/KAI-2/actions/workflows/tests.yml)
+
 KAI is a personal AI assistant that runs on **your own computer**. Use it in a web browser (Classic chat UI or Tactical HUD), in a native desktop window, or in the terminal.
 It works offline with a local model through **Ollama** (no API key needed), or with **Gemini** or **Mistral** in the cloud. It can search the web, read attached documents, manage reminders and routines, remember facts, and optionally control allowlisted Windows desktop actions.
 
